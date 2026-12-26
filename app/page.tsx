@@ -1,0 +1,956 @@
+"use client";
+
+import React, { useEffect, useState, useMemo, useCallback, useReducer } from "react";
+import Link from "next/link";
+import { AuthModal } from "@/components/AuthModal";
+import { LfgSidebar, type SidebarGameItem } from "@/components/LfgSidebar";
+import { SocialHubSection } from "@/components/SocialHubSection";
+import {
+  clearSocialSnapshot,
+  loadSocialSnapshot,
+  saveSocialSnapshot,
+} from "@/lib/socialPersistence";
+import { socialReducer } from "@/lib/socialStore";
+import type { GameSlug, MainTab } from "@/types/social";
+
+type Post = {
+  id?: string | number;
+  game?: string;
+  title?: string;
+  description?: string;
+  content?: string;
+  note?: string;
+  nickname?: string;
+  author?: string;
+  rank?: string;
+  mode?: string;
+  ageGroup?: "18-" | "18+";
+  mic?: boolean;
+  slots?: string;
+  isLive?: boolean;
+  created_at?: string;
+  createdAt?: string;
+};
+
+type GameItem = {
+  id: string;
+  name: string;
+  tag: string;
+  badge: string;
+  accent: string;
+  logo?: string;
+  slug?: GameSlug;
+};
+
+const GAMES: GameItem[] = [
+  { id: "Tümü", name: "Tüm Oyunlar", tag: "Hepsi", badge: "ALL", accent: "#71717a" },
+  { id: "League of Legends", name: "League of Legends", tag: "MOBA", badge: "LOL", accent: "#c89b3c", logo: "/games/lol.png", slug: "lol" },
+  { id: "PUBG: Battlegrounds", name: "PUBG", tag: "BR", badge: "PUBG", accent: "#eab308", logo: "/games/pubg.png", slug: "pubg" },
+  { id: "FIFA", name: "FIFA", tag: "Spor", badge: "FIFA", accent: "#10b981", logo: "/games/fifa.png", slug: "fifa" },
+  { id: "Valorant", name: "Valorant", tag: "FPS", badge: "VAL", accent: "#ff4655", logo: "/games/valorant.png", slug: "valorant" },
+  { id: "Counter-Strike 2", name: "CS2", tag: "FPS", badge: "CS2", accent: "#f59e0b", logo: "/games/cs2.png", slug: "cs2" },
+  { id: "Metin2", name: "Metin2", tag: "MMORPG", badge: "M2", accent: "#3b82f6", logo: "/games/metin2.png", slug: "metin2" },
+  { id: "Minecraft", name: "Minecraft", tag: "Survival", badge: "MC", accent: "#22c55e", logo: "/games/minecraft.png", slug: "minecraft" },
+  { id: "Roblox", name: "Roblox", tag: "Sandbox", badge: "RBLX", accent: "#e11d48", logo: "/games/roblox.png", slug: "roblox" },
+];
+
+const SIDEBAR_GAMES: SidebarGameItem[] = [
+  { id: "League of Legends", name: "League of Legends", activeCount: 18, logo: "/games/lol.png", badge: "LOL", accent: "#c89b3c" },
+  { id: "Valorant", name: "Valorant", activeCount: 24, logo: "/games/valorant.png", badge: "VAL", accent: "#ff4655" },
+  { id: "PUBG: Battlegrounds", name: "PUBG", activeCount: 12, logo: "/games/pubg.png", badge: "PUBG", accent: "#eab308" },
+  { id: "FIFA", name: "FIFA", activeCount: 6, logo: "/games/fifa.png", badge: "FIFA", accent: "#10b981" },
+  { id: "Counter-Strike 2", name: "CS2", activeCount: 14, logo: "/games/cs2.png", badge: "CS2", accent: "#f59e0b" },
+  { id: "Metin2", name: "Metin2", activeCount: 9, logo: "/games/metin2.png", badge: "M2", accent: "#3b82f6" },
+  { id: "Minecraft", name: "Minecraft", activeCount: 8, logo: "/games/minecraft.png", badge: "MC", accent: "#22c55e" },
+  { id: "Roblox", name: "Roblox", activeCount: 11, logo: "/games/roblox.png", badge: "RBLX", accent: "#e11d48" },
+  { id: "Diğer / Sohbet", name: "Diğer / Sohbet", activeCount: 0, badge: "SOH", accent: "#64748b", isChat: true },
+];
+
+const FILTER_CHIPS = [
+  { id: "Tümü", label: "Tümü" },
+  { id: "Dereceli", label: "Dereceli" },
+  { id: "Eğlence/Chill", label: "Eğlence/Chill" },
+  { id: "Yaş +18", label: "Yaş +18" },
+  { id: "Mikrofon Zorunlu", label: "Mikrofon Zorunlu" },
+] as const;
+
+const ANNOUNCEMENTS = [
+  { id: 1, badge: "DUYURU", title: "Beta Sürümü Yayında", text: "Platformda para, hesap satışı veya takas yoktur. Sadece oyun arkadaşı bulmak içindir." },
+  { id: 2, badge: "ETKİNLİK", title: "Hafta Sonu Duo / Ekip Gecesi", text: "Valorant ve CS2 odalarında akşam 21:00 sonrası aktif ekip ilanlarını takip edebilirsin." },
+  { id: 3, badge: "GÜVENLİK", title: "Otomatik Moderasyon Aktif", text: "İlanlarda telefon numarası, link, T.C. kimlik ve küfür içeren paylaşımlar otomatik engellenir." },
+];
+
+const LED_PRESETS = [
+  { name: "Neon Mor", color: "#a855f7" },
+  { name: "Siber Mavi", color: "#38bdf8" },
+  { name: "Zümrüt Yeşil", color: "#10b981" },
+  { name: "Kızıl", color: "#f43f5e" },
+  { name: "Altın", color: "#f59e0b" },
+];
+
+function mapGameToSlug(gameName?: string): GameSlug {
+  const key = (gameName || "").toLowerCase();
+  if (key.includes("league") || key === "lol") return "lol";
+  if (key.includes("pubg")) return "pubg";
+  if (key.includes("fifa") || key.includes("fc")) return "fifa";
+  if (key.includes("cs2") || key.includes("counter")) return "cs2";
+  if (key.includes("metin2")) return "metin2";
+  if (key.includes("minecraft")) return "minecraft";
+  if (key.includes("roblox")) return "roblox";
+  return "valorant";
+}
+
+function formatRelativeTime(iso?: string): { text: string; live: boolean } {
+  if (!iso) return { text: "Canlı", live: true };
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return { text: "Canlı", live: true };
+  const diffMin = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+  if (diffMin < 2) return { text: "Canlı", live: true };
+  if (diffMin < 60) return { text: `${diffMin} dk önce`, live: false };
+  const diffHour = Math.floor(diffMin / 60);
+  return { text: `${diffHour} sa önce`, live: false };
+}
+
+export default function HomePage() {
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedGame, setSelectedGame] = useState("Tümü");
+  const [activeChip, setActiveChip] = useState<string>("Tümü");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Sosyal / Oda / Profil state (localStorage kalıcılıklı)
+  const [socialStore, dispatchSocial] = useReducer(
+    socialReducer,
+    undefined,
+    loadSocialSnapshot
+  );
+  const [activeSection, setActiveSection] = useState<"ilanlar" | "sosyal">("ilanlar");
+  const [socialTab, setSocialTab] = useState<MainTab>("kesfet");
+  const [socialHydrated, setSocialHydrated] = useState(false);
+
+  // Modallar
+  const [isPostModalOpen, setIsPostModalOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  // Kişisel favoriler & açılır/kapanır Tüm Oyunlar
+  const [favoriteGameIds, setFavoriteGameIds] = useState<string[]>([]);
+  const [allGamesOpen, setAllGamesOpen] = useState(true);
+
+  // Form state
+  const [game, setGame] = useState("Valorant");
+  const [nickname, setNickname] = useState("");
+  const [rank, setRank] = useState("Belirtilmedi");
+  const [ageGroup, setAgeGroup] = useState<"18-" | "18+">("18+");
+  const [mic, setMic] = useState(true);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [acceptedRules, setAcceptedRules] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // 4-Edge LED Ambient state
+  const [ledEnabled, setLedEnabled] = useState(true);
+  const [ledColor, setLedColor] = useState("#7c5cff");
+  const [ledIntensity, setLedIntensity] = useState(18);
+
+  const currentUser = socialStore.users[socialStore.currentUserId];
+
+  useEffect(() => {
+    setSocialHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!socialHydrated) return;
+    saveSocialSnapshot(socialStore);
+  }, [socialStore, socialHydrated]);
+
+  useEffect(() => {
+    try {
+      const savedEnabled = localStorage.getItem("lfg_led_enabled");
+      const savedColor = localStorage.getItem("lfg_led_color");
+      const savedIntensity = localStorage.getItem("lfg_led_intensity");
+      const savedFavs = localStorage.getItem("lfg_favorite_games");
+      const savedOpen = localStorage.getItem("lfg_all_games_open");
+
+      if (savedEnabled !== null) setLedEnabled(savedEnabled === "true");
+      if (savedColor) setLedColor(savedColor);
+      if (savedIntensity) setLedIntensity(Number(savedIntensity));
+      if (savedFavs) {
+        const parsed: unknown = JSON.parse(savedFavs);
+        if (Array.isArray(parsed)) {
+          setFavoriteGameIds(parsed.filter((x): x is string => typeof x === "string"));
+        }
+      }
+      if (savedOpen !== null) setAllGamesOpen(savedOpen === "true");
+    } catch {
+      // yoksay
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("lfg_led_enabled", String(ledEnabled));
+      localStorage.setItem("lfg_led_color", ledColor);
+      localStorage.setItem("lfg_led_intensity", String(ledIntensity));
+    } catch {
+      // yoksay
+    }
+  }, [ledEnabled, ledColor, ledIntensity]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("lfg_favorite_games", JSON.stringify(favoriteGameIds));
+    } catch {
+      // yoksay
+    }
+  }, [favoriteGameIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("lfg_all_games_open", String(allGamesOpen));
+    } catch {
+      // yoksay
+    }
+  }, [allGamesOpen]);
+
+  const handleToggleFavorite = useCallback((id: string) => {
+    setFavoriteGameIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }, []);
+
+  const fetchPosts = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/posts", { cache: "no-store" });
+      if (!res.ok) throw new Error("İlanlar alınamadı.");
+      const data = await res.json();
+      const list: Post[] = Array.isArray(data) ? data : data.posts || data.data || [];
+      setPosts(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchPosts();
+  }, [fetchPosts]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+
+    const combinedNote = [title.trim(), description.trim()].filter(Boolean).join(" — ");
+    if (combinedNote.length < 5) {
+      setFeedback({ type: "error", text: "Lütfen en az 5 karakterlik başlık veya açıklama gir." });
+      return;
+    }
+    if (!acceptedRules) {
+      setFeedback({ type: "error", text: "İlan açmak için topluluk kurallarını onaylamalısın." });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          game,
+          nickname: nickname.trim() || currentUser?.displayName || "Anonim Oyuncu",
+          rank,
+          ageGroup,
+          mic,
+          title: title.trim(),
+          description: description.trim(),
+          content: combinedNote,
+          note: combinedNote,
+          acceptedRules,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: "error", text: data.error || data.message || "İlan moderasyon filtresine takıldı." });
+        return;
+      }
+      setFeedback({ type: "success", text: "İlanın başarıyla yayınlandı!" });
+      setTitle("");
+      setDescription("");
+      await fetchPosts();
+      setTimeout(() => {
+        setIsPostModalOpen(false);
+        setFeedback(null);
+      }, 650);
+    } catch {
+      setFeedback({ type: "error", text: "Sunucuya bağlanılamadı. Lütfen tekrar dene." });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const filteredPosts = useMemo(() => {
+    return posts.filter((post) => {
+      const postGame = (post.game || "Genel").toLowerCase();
+      const matchesGame =
+        selectedGame === "Tümü" ||
+        selectedGame === "Diğer / Sohbet" ||
+        postGame === selectedGame.toLowerCase();
+      if (!matchesGame) return false;
+
+      const text = `${post.title || ""} ${post.description || ""} ${post.content || ""} ${post.note || ""} ${post.nickname || ""} ${post.author || ""} ${post.rank || ""} ${post.game || ""}`.toLowerCase();
+
+      if (activeChip === "Dereceli") {
+        if (!/dereceli|ranked|elo|dia|plat|faceit|flex/.test(text)) return false;
+      } else if (activeChip === "Eğlence/Chill") {
+        if (!/chill|eğlence|sohbet|derecesiz|normal/.test(text)) return false;
+      } else if (activeChip === "Yaş +18") {
+        if (post.ageGroup !== "18+" && !/\+18|18\+|20\+/.test(text)) return false;
+      } else if (activeChip === "Mikrofon Zorunlu") {
+        if (!post.mic && !/mic|mikrofon/.test(text)) return false;
+      }
+
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
+      return text.includes(q);
+    });
+  }, [posts, selectedGame, activeChip, searchQuery]);
+
+  const gameMetaMap = useMemo(() => {
+    const map = new Map<string, GameItem>();
+    for (const g of GAMES) map.set(g.id.toLowerCase(), g);
+    return map;
+  }, []);
+
+  const joinedPostIds = useMemo(() => {
+    const set = new Set<string>();
+    const meId = socialStore.currentUserId;
+    for (const room of Object.values(socialStore.rooms)) {
+      const inRoom = room.participants.some((p) => p.userId === meId);
+      if (inRoom && room.postId) {
+        set.add(String(room.postId));
+      }
+    }
+    return set;
+  }, [socialStore.rooms, socialStore.currentUserId]);
+
+  const selectedSocialGame: GameSlug | "all" =
+    selectedGame === "Tümü" || selectedGame === "Diğer / Sohbet"
+      ? "all"
+      : mapGameToSlug(selectedGame);
+
+  const pendingIncomingCount = socialStore.friendRequests.filter(
+    (r) => r.status === "pending" && r.toUserId === socialStore.currentUserId
+  ).length;
+
+  const ledBoxShadow = ledEnabled
+    ? `inset 0 0 ${ledIntensity}px ${ledColor}, inset 0 0 ${ledIntensity * 2}px ${ledColor}55`
+    : "none";
+
+  return (
+    <div
+      className="relative min-h-screen w-full overflow-x-clip bg-[#0b0e17] text-zinc-100 transition-shadow duration-300"
+      style={{ boxShadow: ledBoxShadow }}
+    >
+      {ledEnabled && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-50 transition-all duration-300"
+          style={{
+            border: `2px solid ${ledColor}99`,
+            boxShadow: `0 0 ${ledIntensity}px ${ledColor}66, inset 0 0 ${ledIntensity}px ${ledColor}66`,
+          }}
+        />
+      )}
+
+      <div className="flex min-h-screen w-full flex-col lg:flex-row">
+        <LfgSidebar
+          games={SIDEBAR_GAMES}
+          selectedGame={selectedGame}
+          onSelectGame={(id) => {
+            setSelectedGame(id);
+            if (id !== "Diğer / Sohbet") setGame(id);
+          }}
+          favoriteGameIds={favoriteGameIds}
+          onToggleFavorite={handleToggleFavorite}
+          allGamesOpen={allGamesOpen}
+          onToggleAllGames={() => setAllGamesOpen((prev) => !prev)}
+          ledEnabled={ledEnabled}
+          ledColor={ledColor}
+          onToggleLed={() => setLedEnabled((prev) => !prev)}
+        />
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* ÜST BAR */}
+          <header className="sticky top-0 z-40 h-[68px] w-full border-b border-white/[0.06] bg-[#0e1320]/90 backdrop-blur-md">
+            <div className="flex h-full w-full items-center justify-between gap-4 px-6">
+              <div className="flex items-center gap-3">
+                <h1 className="text-lg font-bold tracking-tight text-white">
+                  {activeSection === "sosyal"
+                    ? socialTab === "profil"
+                      ? "Profil"
+                      : "Sosyal & Odalar"
+                    : selectedGame === "Tümü"
+                    ? "Tüm Oyunlar"
+                    : selectedGame}
+                </h1>
+
+                <div className="flex items-center rounded-xl border border-white/10 bg-[#141b2b] p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection("ilanlar")}
+                    className={`rounded-lg px-3 py-1 font-medium transition ${
+                      activeSection === "ilanlar"
+                        ? "bg-[#6d4aff] text-white"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    İlanlar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection("sosyal");
+                      setSocialTab("sosyal");
+                    }}
+                    className={`rounded-lg px-3 py-1 font-medium transition ${
+                      activeSection === "sosyal" && socialTab !== "profil"
+                        ? "bg-[#6d4aff] text-white"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    Sosyal{pendingIncomingCount > 0 ? ` (${pendingIncomingCount})` : ""}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection("sosyal");
+                      setSocialTab("profil");
+                    }}
+                    className={`rounded-lg px-3 py-1 font-medium transition ${
+                      activeSection === "sosyal" && socialTab === "profil"
+                        ? "bg-[#6d4aff] text-white"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    Profil
+                  </button>
+                </div>
+
+                {activeSection === "ilanlar" && selectedGame !== "Tümü" && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGame("Tümü")}
+                    className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300 hover:bg-white/[0.08]"
+                  >
+                    Tümü
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3">
+                {activeSection === "sosyal" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearSocialSnapshot();
+                      dispatchSocial({ type: "RESET_SOCIAL_STORE" });
+                    }}
+                    className="rounded-xl border border-white/10 bg-[#151c2c] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-white/20 hover:text-white"
+                  >
+                    Sosyal Sıfırla
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={fetchPosts}
+                    className="rounded-xl border border-white/10 bg-[#151c2c] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-white/20 hover:text-white"
+                  >
+                    Yenile
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsAuthModalOpen(true)}
+                  className="rounded-xl border border-white/10 bg-[#151c2c] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-white/20 hover:text-white"
+                >
+                  {currentUser ? `@${currentUser.handle}` : "Kayıt Ol"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedback(null);
+                    setIsPostModalOpen(true);
+                  }}
+                  className="rounded-xl bg-[#6d4aff] px-4 py-2 text-sm font-semibold text-white shadow-[0_0_20px_rgba(109,74,255,0.38)] transition hover:bg-[#7b5cff]"
+                >
+                  + İlan Aç
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {activeSection === "sosyal" ? (
+            <main className="min-w-0 flex-1 px-4 py-6 sm:px-6">
+              <SocialHubSection
+                store={socialStore}
+                activeTab={socialTab}
+                onChangeTab={setSocialTab}
+                selectedGame={selectedSocialGame}
+                onSendFriendRequest={(toUserId, note, gameSlug) =>
+                  dispatchSocial({
+                    type: "SEND_FRIEND_REQUEST",
+                    toUserId,
+                    note,
+                    gameSlug,
+                  })
+                }
+                onRespondFriendRequest={(requestId, action) =>
+                  dispatchSocial({
+                    type: "RESPOND_FRIEND_REQUEST",
+                    requestId,
+                    action,
+                  })
+                }
+                onToggleFollow={(targetUserId) =>
+                  dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId })
+                }
+                onToggleBlock={(targetUserId) =>
+                  dispatchSocial({ type: "TOGGLE_BLOCK", targetUserId })
+                }
+                onUpdateBio={(bio) =>
+                  dispatchSocial({ type: "UPDATE_BIO", bio })
+                }
+                onSelectRoom={(roomId) =>
+                  dispatchSocial({ type: "SELECT_ROOM", roomId })
+                }
+                onSendRoomMessage={(roomId, body) =>
+                  dispatchSocial({ type: "SEND_ROOM_MESSAGE", roomId, body })
+                }
+                onToggleRoomReady={(roomId) =>
+                  dispatchSocial({ type: "TOGGLE_ROOM_READY", roomId })
+                }
+                onLeaveRoom={(roomId) =>
+                  dispatchSocial({ type: "LEAVE_ROOM", roomId })
+                }
+                onReportContent={(payload) =>
+                  dispatchSocial({ type: "REPORT_CONTENT", ...payload })
+                }
+                onResolveReport={(payload) =>
+                  dispatchSocial({ type: "RESOLVE_REPORT", ...payload })
+                }
+              />
+            </main>
+          ) : (
+            <main className="grid min-w-0 flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
+              {/* ORTA ALAN */}
+              <section className="space-y-5 lg:col-span-8">
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                    🔍
+                  </span>
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Oyun, oyuncu veya ilan ara..."
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#131926] py-2.5 pl-10 pr-4 text-sm text-slate-100 placeholder-slate-400 outline-none transition focus:border-[#6d4aff]"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
+                    CANLI İLANLAR - {selectedGame === "Tümü" ? "TÜM OYUNLAR" : selectedGame.toUpperCase()}
+                  </span>
+                  <span className="text-xs text-slate-500">{filteredPosts.length} ilan</span>
+                </div>
+
+                <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#111724] p-4 sm:p-5">
+                  <div className="flex items-center gap-2 text-base font-bold text-white">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-rose-500/20 text-xs text-rose-400">
+                      ●
+                    </span>
+                    <span>Canlı İlanlar</span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {FILTER_CHIPS.map((chip) => {
+                      const active = activeChip === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => setActiveChip(chip.id)}
+                          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                            active
+                              ? "bg-[#6d4aff] text-white shadow-[0_0_14px_rgba(109,74,255,0.4)]"
+                              : "border border-white/[0.08] bg-[#1b2234] text-slate-300 hover:border-white/20 hover:text-white"
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {loading ? (
+                    <div className="rounded-xl border border-white/[0.06] bg-[#161d2d] p-8 text-center text-sm text-slate-400">
+                      İlanlar yükleniyor...
+                    </div>
+                  ) : filteredPosts.length === 0 ? (
+                    <div className="rounded-xl border border-white/[0.06] bg-[#161d2d] p-8 text-center text-sm text-slate-400">
+                      Bu filtrede henüz ilan yok. Sağ üstteki <strong>+ İlan Aç</strong> butonundan ilk ilanı sen açabilirsin.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {filteredPosts.map((post, idx) => {
+                        const postKey = post.id ?? idx;
+                        const gameKey = (post.game || "Valorant").toLowerCase();
+                        const meta = gameMetaMap.get(gameKey);
+                        const timeInfo = formatRelativeTime(post.created_at || post.createdAt);
+                        const isJoined = joinedPostIds.has(String(postKey));
+                        const headline = post.title || post.note || post.description || post.content || "Oyun arkadaşı aranıyor";
+                        const playerName = post.nickname || post.author || "Anonim Oyuncu";
+
+                        const badges: string[] = [];
+                        if (post.mode) badges.push(post.mode);
+                        else badges.push("Ranked");
+                        if (post.mic) badges.push("Mic On");
+                        if (post.ageGroup === "18+") badges.push("Yaş +18");
+                        if (post.rank && post.rank !== "Belirtilmedi") badges.push(post.rank);
+
+                        return (
+                          <article
+                            key={postKey}
+                            className="flex flex-col justify-between gap-4 rounded-xl border border-white/[0.07] bg-[#171e2f] p-4 transition hover:border-[#6d4aff]/50 sm:flex-row sm:items-center"
+                          >
+                            <div className="flex min-w-0 items-start gap-3.5">
+                              <div
+                                className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 text-xs font-black text-white"
+                                style={{ backgroundColor: `${meta?.accent || "#6d4aff"}26` }}
+                              >
+                                {meta?.logo ? (
+                                  <img
+                                    src={meta.logo}
+                                    alt={post.game || "Oyun"}
+                                    className="h-full w-full object-contain p-1"
+                                  />
+                                ) : (
+                                  meta?.badge || "LFG"
+                                )}
+                              </div>
+
+                              <div className="min-w-0 space-y-1.5">
+                                <h3 className="text-[15px] font-bold leading-snug text-white">
+                                  {headline}
+                                </h3>
+
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                                  <span>👤</span>
+                                  <span className="font-medium text-slate-300">{playerName}</span>
+                                </div>
+
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {badges.map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="rounded-md border border-white/[0.07] bg-[#222b42] px-2 py-0.5 text-[11px] font-medium text-slate-200"
+                                    >
+                                      {tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                                  timeInfo.live
+                                    ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                                    : "border-white/[0.08] bg-[#1d2538] text-slate-300"
+                                }`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${timeInfo.live ? "bg-rose-400" : "bg-slate-400"}`} />
+                                {timeInfo.text}
+                              </span>
+
+                              <div className="flex items-center gap-2.5">
+                                <span className="text-xs font-semibold text-slate-300">
+                                  👥 {post.slots || "3/5"}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const roomId = `room_post_${String(postKey)}`;
+                                    if (isJoined) {
+                                      dispatchSocial({ type: "LEAVE_ROOM", roomId });
+                                    } else {
+                                      dispatchSocial({
+                                        type: "JOIN_ROOM",
+                                        roomId,
+                                        postId: String(postKey),
+                                        gameSlug: mapGameToSlug(post.game),
+                                        title: headline,
+                                      });
+                                      setActiveSection("sosyal");
+                                      setSocialTab("kesfet");
+                                    }
+                                  }}
+                                  className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white transition ${
+                                    isJoined
+                                      ? "bg-emerald-600 hover:bg-emerald-500"
+                                      : "bg-[#6d4aff] hover:bg-[#7d5eff]"
+                                  }`}
+                                >
+                                  {isJoined ? "Odada" : "Katıl"}
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* SAĞ SÜTUN */}
+              <aside className="space-y-4 lg:col-span-4">
+                <div className="space-y-3 rounded-xl border border-white/[0.07] bg-[#111724] p-4">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Etkinlikler &amp; Duyurular
+                  </h2>
+                  <div className="space-y-3">
+                    {ANNOUNCEMENTS.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-lg border border-white/[0.06] bg-[#171e2f] p-3"
+                      >
+                        <span className="mb-1 inline-block rounded bg-[#232c42] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                          {item.badge}
+                        </span>
+                        <h3 className="text-xs font-semibold text-white">{item.title}</h3>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-white/[0.07] bg-[#111724] p-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      LED Ambiyans
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setLedEnabled((prev) => !prev)}
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                        ledEnabled
+                          ? "border border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
+                          : "border border-zinc-700 bg-zinc-800 text-zinc-400"
+                      }`}
+                    >
+                      {ledEnabled ? "Açık" : "Kapalı"}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {LED_PRESETS.map((preset) => (
+                      <button
+                        key={preset.color}
+                        type="button"
+                        onClick={() => setLedColor(preset.color)}
+                        title={preset.name}
+                        className={`h-7 w-7 rounded-full border-2 transition ${
+                          ledColor === preset.color ? "scale-110 border-white" : "border-transparent opacity-80 hover:opacity-100"
+                        }`}
+                        style={{ backgroundColor: preset.color }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={ledColor}
+                      onChange={(e) => setLedColor(e.target.value)}
+                      title="Özel renk seç"
+                      className="h-7 w-7 cursor-pointer rounded-full border border-zinc-700 bg-transparent p-0"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-slate-400">
+                      <span>Parlaklık</span>
+                      <span>{ledIntensity}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={6}
+                      max={36}
+                      value={ledIntensity}
+                      onChange={(e) => setLedIntensity(Number(e.target.value))}
+                      className="w-full accent-[#6d4aff]"
+                    />
+                  </div>
+                </div>
+              </aside>
+            </main>
+          )}
+
+          <footer className="border-t border-white/[0.06] bg-[#0e1320]/90 px-6 py-3 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>LFG.TR • Para, hesap satışı veya takas yoktur.</span>
+              <Link
+                href="/kurallar"
+                className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+              >
+                Kurallar, KVKK &amp; 5651
+              </Link>
+            </div>
+          </footer>
+        </div>
+      </div>
+
+      {/* İLAN AÇ MODALI */}
+      {isPostModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setIsPostModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl border border-white/10 bg-[#121826] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div>
+                <h2 className="text-base font-bold text-white">Yeni Oyun Arkadaşı İlanı</h2>
+                <p className="text-[11px] text-slate-400">Link / Tel / T.C. / Küfür filtresi aktif</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPostModalOpen(false)}
+                className="rounded-lg px-2 py-1 text-sm text-slate-400 hover:bg-white/5 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <select
+                  value={game}
+                  onChange={(e) => setGame(e.target.value)}
+                  className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white outline-none focus:border-[#6d4aff]"
+                >
+                  {GAMES.filter((g) => g.id !== "Tümü").map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={nickname}
+                  onChange={(e) => setNickname(e.target.value)}
+                  placeholder="Oyun içi nick (min 2 karakter)"
+                  className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+                />
+                <input
+                  type="text"
+                  value={rank}
+                  onChange={(e) => setRank(e.target.value)}
+                  placeholder="Rank (ör: Dia 2)"
+                  className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+                />
+              </div>
+
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Başlık (ör: Diamond 2 / Yücelik - Info veren duo arıyoruz)"
+                className="w-full rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+              />
+
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={3}
+                placeholder="Oyun modu, rol veya oynayacağın saatleri yaz..."
+                className="w-full resize-none rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+              />
+
+              <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-300">
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={mic} onChange={(e) => setMic(e.target.checked)} className="accent-[#6d4aff]" />
+                  Mikrofon zorunlu
+                </label>
+                <select
+                  value={ageGroup}
+                  onChange={(e) => setAgeGroup(e.target.value === "18-" ? "18-" : "18+")}
+                  className="rounded border border-white/10 bg-[#0c101a] px-2 py-1 text-xs text-white"
+                >
+                  <option value="18+">18+ Yaş</option>
+                  <option value="18-">18- Yaş</option>
+                </select>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={acceptedRules} onChange={(e) => setAcceptedRules(e.target.checked)} className="accent-[#6d4aff]" />
+                  <span>
+                    <Link
+                      href="/kurallar"
+                      className="text-[#9b87ff] underline underline-offset-2 hover:text-white"
+                    >
+                      Kuralları
+                    </Link>{" "}
+                    kabul ediyorum
+                  </span>
+                </label>
+              </div>
+
+              {feedback && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-xs ${
+                    feedback.type === "error"
+                      ? "border border-rose-500/40 bg-rose-500/10 text-rose-300"
+                      : "border border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  }`}
+                >
+                  {feedback.text}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPostModalOpen(false)}
+                  className="rounded-lg border border-white/10 px-4 py-2 text-sm text-slate-300 hover:bg-white/5"
+                >
+                  İptal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-lg bg-[#6d4aff] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#7b5cff] disabled:opacity-50"
+                >
+                  {submitting ? "Yayınlanıyor..." : "İlanı Yayınla"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* KAYIT OL / HESAP DEĞİŞTİR MODALI */}
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        currentUserId={socialStore.currentUserId}
+        users={socialStore.users}
+        onRegister={(payload) =>
+          dispatchSocial({ type: "REGISTER_USER", ...payload })
+        }
+        onSwitchUser={(userId) =>
+          dispatchSocial({ type: "SWITCH_USER", userId })
+        }
+      />
+    </div>
+  );
+}
