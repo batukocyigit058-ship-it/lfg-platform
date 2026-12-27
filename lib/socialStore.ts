@@ -14,6 +14,7 @@ import type {
 export type SocialAction =
   | {
       type: "REGISTER_USER";
+      userId?: string;
       displayName: string;
       handle: string;
       city?: string;
@@ -78,10 +79,13 @@ export function socialReducer(
         return state;
       }
 
-      const handleTaken = Object.values(state.users).some(
-        (u) => u.handle.toLowerCase() === cleanHandle
+      const resolvedUserId = action.userId?.trim() || `u_${Date.now()}`;
+
+      // Aynı handle başka bir kullanıcıya aitse engelle; kendi kaydını güncellemeye izin ver
+      const handleTakenByOther = Object.entries(state.users).some(
+        ([id, u]) => id !== resolvedUserId && u.handle.toLowerCase() === cleanHandle
       );
-      if (handleTaken) {
+      if (handleTakenByOther) {
         return state;
       }
 
@@ -97,44 +101,54 @@ export function socialReducer(
         return state;
       }
 
-      const newUserId = `u_${Date.now()}`;
       const favGames: GameSlug[] =
         action.favoriteGames.length > 0 ? action.favoriteGames : ["valorant"];
+      const existingUser = state.users[resolvedUserId];
 
-      const newUser: UserProfile = {
-        id: newUserId,
-        handle: cleanHandle,
-        displayName: cleanName,
-        avatarUrl: `/games/${favGames[0]}.png`,
-        bio:
-          bioText ||
-          "Yeni katıldım. Odada ön-sohbet sonrası takım arkadaşı arıyorum.",
-        city: action.city?.trim() || "Türkiye",
-        favoriteGames: favGames,
-        primaryRankByGame: {},
-        status: "online",
-        followersCount: 0,
-        followingCount: 0,
-        friendsCount: 0,
-        trustScore: 100,
-        createdAt: new Date().toISOString(),
-      };
+      const nextUser: UserProfile = existingUser
+        ? {
+            ...existingUser,
+            handle: cleanHandle,
+            displayName: cleanName,
+            city: action.city?.trim() || existingUser.city,
+            bio: bioText || existingUser.bio,
+            favoriteGames: favGames,
+          }
+        : {
+            id: resolvedUserId,
+            handle: cleanHandle,
+            displayName: cleanName,
+            avatarUrl: `/games/${favGames[0]}.png`,
+            bio: bioText || "",
+            city: action.city?.trim() || "",
+            favoriteGames: favGames,
+            primaryRankByGame: {},
+            status: "online",
+            followersCount: 0,
+            followingCount: 0,
+            friendsCount: 0,
+            trustScore: 100,
+            createdAt: new Date().toISOString(),
+          };
 
       return {
         ...state,
-        currentUserId: newUserId,
+        currentUserId: resolvedUserId,
         users: {
           ...state.users,
-          [newUserId]: newUser,
+          [resolvedUserId]: nextUser,
         },
-        friendIds: [],
-        followingIds: [],
-        followerIds: [],
-        blockedUserIds: [],
+        friendIds: existingUser ? state.friendIds : [],
+        followingIds: existingUser ? state.followingIds : [],
+        followerIds: existingUser ? state.followerIds : [],
+        blockedUserIds: existingUser ? state.blockedUserIds : [],
       };
     }
 
     case "SWITCH_USER": {
+      if (!action.userId) {
+        return createInitialSocialSnapshot();
+      }
       if (!state.users[action.userId]) return state;
       return {
         ...state,
@@ -143,7 +157,7 @@ export function socialReducer(
     }
 
     case "SEND_FRIEND_REQUEST": {
-      if (action.toUserId === meId || state.blockedUserIds.includes(action.toUserId)) {
+      if (!meId || action.toUserId === meId || state.blockedUserIds.includes(action.toUserId)) {
         return state;
       }
       if (state.friendIds.includes(action.toUserId)) {
@@ -178,6 +192,7 @@ export function socialReducer(
     }
 
     case "RESPOND_FRIEND_REQUEST": {
+      if (!meId) return state;
       const target = state.friendRequests.find((r) => r.id === action.requestId);
       if (!target || target.status !== "pending") {
         return state;
@@ -200,7 +215,7 @@ export function socialReducer(
     }
 
     case "TOGGLE_FOLLOW": {
-      if (action.targetUserId === meId) return state;
+      if (!meId || action.targetUserId === meId) return state;
       const already = state.followingIds.includes(action.targetUserId);
       return {
         ...state,
@@ -211,7 +226,7 @@ export function socialReducer(
     }
 
     case "TOGGLE_BLOCK": {
-      if (action.targetUserId === meId) return state;
+      if (!meId || action.targetUserId === meId) return state;
       const isBlocked = state.blockedUserIds.includes(action.targetUserId);
       if (isBlocked) {
         return {
@@ -229,7 +244,7 @@ export function socialReducer(
 
     case "UPDATE_BIO": {
       const check = guardSocialText(action.bio, { maxLength: 240 });
-      if (!check.ok || !state.users[meId]) return state;
+      if (!check.ok || !meId || !state.users[meId]) return state;
       return {
         ...state,
         users: {
@@ -248,6 +263,7 @@ export function socialReducer(
     }
 
     case "JOIN_ROOM": {
+      if (!meId) return state;
       const existing = state.rooms[action.roomId];
       if (!existing) {
         const gameSlug = action.gameSlug ?? "valorant";
@@ -295,6 +311,7 @@ export function socialReducer(
     }
 
     case "LEAVE_ROOM": {
+      if (!meId) return state;
       const room = state.rooms[action.roomId];
       if (!room) return state;
       const filtered = room.participants.filter((p) => p.userId !== meId);
@@ -317,6 +334,7 @@ export function socialReducer(
     }
 
     case "TOGGLE_ROOM_READY": {
+      if (!meId) return state;
       const room = state.rooms[action.roomId];
       if (!room) return state;
       return {
@@ -335,6 +353,7 @@ export function socialReducer(
     }
 
     case "SEND_ROOM_MESSAGE": {
+      if (!meId) return state;
       const room = state.rooms[action.roomId];
       if (!room) return state;
       const check = guardSocialText(action.body, { maxLength: 280 });
@@ -363,7 +382,7 @@ export function socialReducer(
     }
 
     case "REPORT_CONTENT": {
-      if (action.targetUserId === meId) return state;
+      if (!meId || action.targetUserId === meId) return state;
       const noteText = (action.note ?? "").trim();
       const noteCheck = guardSocialText(noteText, {
         maxLength: 220,

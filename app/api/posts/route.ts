@@ -27,29 +27,7 @@ const globalForPosts = globalThis as typeof globalThis & {
 };
 
 const postsStore: LfgPost[] =
-  globalForPosts.__lfgPostsStore ??
-  (globalForPosts.__lfgPostsStore = [
-    {
-      id: 1,
-      nickname: "Apex_Sova",
-      game: "Valorant",
-      rank: "Dia 2",
-      ageGroup: "18+",
-      mic: true,
-      note: "Yücelik kasmak için info veren Duelist/Smoke arıyoruz.",
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: 2,
-      nickname: "Zeynep_Jett",
-      game: "Valorant",
-      rank: "Belirtilmedi",
-      ageGroup: "18+",
-      mic: false,
-      note: "Chill derecesiz takılmalık, toxic olmayan ekip arıyorum.",
-      createdAt: new Date().toISOString(),
-    },
-  ]);
+  globalForPosts.__lfgPostsStore ?? (globalForPosts.__lfgPostsStore = []);
 
 function checkModeration(text: string): string | null {
   const result = validateLfgText(text) as ModerationResult | boolean | null | undefined;

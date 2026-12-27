@@ -63,15 +63,15 @@ const GAMES: GameItem[] = [
   { id: "Roblox", name: "Roblox", tag: "Sandbox", badge: "RBLX", accent: "#e11d48", logo: "/games/roblox.png", slug: "roblox" },
 ];
 
-const SIDEBAR_GAMES: SidebarGameItem[] = [
-  { id: "League of Legends", name: "League of Legends", activeCount: 18, logo: "/games/lol.png", badge: "LOL", accent: "#c89b3c" },
-  { id: "Valorant", name: "Valorant", activeCount: 24, logo: "/games/valorant.png", badge: "VAL", accent: "#ff4655" },
-  { id: "PUBG: Battlegrounds", name: "PUBG", activeCount: 12, logo: "/games/pubg.png", badge: "PUBG", accent: "#eab308" },
-  { id: "FIFA", name: "FIFA", activeCount: 6, logo: "/games/fifa.png", badge: "FIFA", accent: "#10b981" },
-  { id: "Counter-Strike 2", name: "CS2", activeCount: 14, logo: "/games/cs2.png", badge: "CS2", accent: "#f59e0b" },
-  { id: "Metin2", name: "Metin2", activeCount: 9, logo: "/games/metin2.png", badge: "M2", accent: "#3b82f6" },
-  { id: "Minecraft", name: "Minecraft", activeCount: 8, logo: "/games/minecraft.png", badge: "MC", accent: "#22c55e" },
-  { id: "Roblox", name: "Roblox", activeCount: 11, logo: "/games/roblox.png", badge: "RBLX", accent: "#e11d48" },
+const BASE_SIDEBAR_GAMES: SidebarGameItem[] = [
+  { id: "League of Legends", name: "League of Legends", activeCount: 0, logo: "/games/lol.png", badge: "LOL", accent: "#c89b3c" },
+  { id: "Valorant", name: "Valorant", activeCount: 0, logo: "/games/valorant.png", badge: "VAL", accent: "#ff4655" },
+  { id: "PUBG: Battlegrounds", name: "PUBG", activeCount: 0, logo: "/games/pubg.png", badge: "PUBG", accent: "#eab308" },
+  { id: "FIFA", name: "FIFA", activeCount: 0, logo: "/games/fifa.png", badge: "FIFA", accent: "#10b981" },
+  { id: "Counter-Strike 2", name: "CS2", activeCount: 0, logo: "/games/cs2.png", badge: "CS2", accent: "#f59e0b" },
+  { id: "Metin2", name: "Metin2", activeCount: 0, logo: "/games/metin2.png", badge: "M2", accent: "#3b82f6" },
+  { id: "Minecraft", name: "Minecraft", activeCount: 0, logo: "/games/minecraft.png", badge: "MC", accent: "#22c55e" },
+  { id: "Roblox", name: "Roblox", activeCount: 0, logo: "/games/roblox.png", badge: "RBLX", accent: "#e11d48" },
   { id: "Diğer / Sohbet", name: "Diğer / Sohbet", activeCount: 0, badge: "SOH", accent: "#64748b", isChat: true },
 ];
 
@@ -83,11 +83,7 @@ const FILTER_CHIPS = [
   { id: "Mikrofon Zorunlu", label: "Mikrofon Zorunlu" },
 ] as const;
 
-const ANNOUNCEMENTS = [
-  { id: 1, badge: "DUYURU", title: "Beta Sürümü Yayında", text: "Platformda para, hesap satışı veya takas yoktur. Sadece oyun arkadaşı bulmak içindir." },
-  { id: 2, badge: "ETKİNLİK", title: "Hafta Sonu Duo / Ekip Gecesi", text: "Valorant ve CS2 odalarında akşam 21:00 sonrası aktif ekip ilanlarını takip edebilirsin." },
-  { id: 3, badge: "GÜVENLİK", title: "Otomatik Moderasyon Aktif", text: "İlanlarda telefon numarası, link, T.C. kimlik ve küfür içeren paylaşımlar otomatik engellenir." },
-];
+const ANNOUNCEMENTS: Array<{ id: number; badge: string; title: string; text: string }> = [];
 
 const LED_PRESETS = [
   { name: "Neon Mor", color: "#a855f7" },
@@ -221,6 +217,7 @@ export default function HomePage() {
 
       dispatchSocial({
         type: "REGISTER_USER",
+        userId: user.id,
         displayName: summary.displayName,
         handle: summary.handle,
         favoriteGames: ["valorant"],
@@ -323,6 +320,19 @@ export default function HomePage() {
     fetchPosts();
   }, [fetchPosts]);
 
+  const sidebarGames = useMemo<SidebarGameItem[]>(() => {
+    const counts = new Map<string, number>();
+    for (const post of posts) {
+      const key = (post.game || "").toLowerCase();
+      if (!key) continue;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return BASE_SIDEBAR_GAMES.map((item) => ({
+      ...item,
+      activeCount: item.isChat ? 0 : counts.get(item.id.toLowerCase()) ?? 0,
+    }));
+  }, [posts]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -408,6 +418,16 @@ export default function HomePage() {
     return map;
   }, []);
 
+  const roomSlotsByPostId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const room of Object.values(socialStore.rooms)) {
+      if (room.postId) {
+        map.set(String(room.postId), `${room.participants.length}/${room.maxPlayers}`);
+      }
+    }
+    return map;
+  }, [socialStore.rooms]);
+
   const joinedPostIds = useMemo(() => {
     const set = new Set<string>();
     if (!sessionUserId) return set;
@@ -453,7 +473,7 @@ export default function HomePage() {
 
       <div className="flex min-h-screen w-full flex-col lg:flex-row">
         <LfgSidebar
-          games={SIDEBAR_GAMES}
+          games={sidebarGames}
           selectedGame={selectedGame}
           onSelectGame={(id) => {
             setSelectedGame(id);
@@ -706,6 +726,7 @@ export default function HomePage() {
                         const meta = gameMetaMap.get(gameKey);
                         const timeInfo = formatRelativeTime(post.created_at || post.createdAt);
                         const isJoined = joinedPostIds.has(String(postKey));
+                        const slotsText = post.slots || roomSlotsByPostId.get(String(postKey)) || "";
                         const headline = post.title || post.note || post.description || post.content || "Oyun arkadaşı aranıyor";
                         const playerName = post.nickname || post.author || "Anonim Oyuncu";
 
@@ -773,9 +794,11 @@ export default function HomePage() {
                               </span>
 
                               <div className="flex items-center gap-2.5">
-                                <span className="text-xs font-semibold text-slate-300">
-                                  👥 {post.slots || "3/5"}
-                                </span>
+                                {slotsText && (
+                                  <span className="text-xs font-semibold text-slate-300">
+                                    👥 {slotsText}
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -818,25 +841,27 @@ export default function HomePage() {
 
               {/* SAĞ SÜTUN */}
               <aside className="space-y-4 lg:col-span-4">
-                <div className="space-y-3 rounded-xl border border-white/[0.07] bg-[#111724] p-4">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Etkinlikler &amp; Duyurular
-                  </h2>
-                  <div className="space-y-3">
-                    {ANNOUNCEMENTS.map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-lg border border-white/[0.06] bg-[#171e2f] p-3"
-                      >
-                        <span className="mb-1 inline-block rounded bg-[#232c42] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                          {item.badge}
-                        </span>
-                        <h3 className="text-xs font-semibold text-white">{item.title}</h3>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.text}</p>
-                      </div>
-                    ))}
+                {ANNOUNCEMENTS.length > 0 && (
+                  <div className="space-y-3 rounded-xl border border-white/[0.07] bg-[#111724] p-4">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Etkinlikler &amp; Duyurular
+                    </h2>
+                    <div className="space-y-3">
+                      {ANNOUNCEMENTS.map((item) => (
+                        <div
+                          key={item.id}
+                          className="rounded-lg border border-white/[0.06] bg-[#171e2f] p-3"
+                        >
+                          <span className="mb-1 inline-block rounded bg-[#232c42] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                            {item.badge}
+                          </span>
+                          <h3 className="text-xs font-semibold text-white">{item.title}</h3>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.text}</p>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="space-y-3 rounded-xl border border-white/[0.07] bg-[#111724] p-4">
                   <div className="flex items-center justify-between">
