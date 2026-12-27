@@ -3,6 +3,11 @@
 import { useState } from "react";
 import { GAME_LABELS } from "@/lib/mockSocial";
 import { guardSocialText } from "@/lib/socialHelpers";
+import {
+  signInAndSyncProfile,
+  signOutUser,
+  signUpWithProfile,
+} from "@/lib/authService";
 import type { GameSlug, UserProfile } from "@/types/social";
 
 interface AuthModalProps {
@@ -39,13 +44,16 @@ export function AuthModal({
   onRegister,
   onSwitchUser,
 }: AuthModalProps) {
-  const [mode, setMode] = useState<"register" | "switch">("register");
+  const [mode, setMode] = useState<"login" | "register" | "switch">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [handle, setHandle] = useState("");
   const [city, setCity] = useState("");
   const [bio, setBio] = useState("");
   const [favoriteGames, setFavoriteGames] = useState<GameSlug[]>(["valorant"]);
   const [acceptedRules, setAcceptedRules] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -60,13 +68,58 @@ export function AuthModal({
     );
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setError("Geçerli bir e-posta adresi gir.");
+      return;
+    }
+    if (!password) {
+      setError("Şifre boş olamaz.");
+      return;
+    }
+
+    setSubmitting(true);
+    const { data, error: authError } = await signInAndSyncProfile(
+      cleanEmail,
+      password
+    );
+    setSubmitting(false);
+
+    if (authError) {
+      setError(authError.message || "Giriş başarısız oldu.");
+      return;
+    }
+
+    const authUserId = data?.user?.id;
+    if (authUserId && users[authUserId]) {
+      onSwitchUser(authUserId);
+    }
+
+    setEmail("");
+    setPassword("");
+    onClose();
+  }
+
+  async function handleRegisterSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    const cleanEmail = email.trim().toLowerCase();
     const cleanName = displayName.trim();
     const cleanHandle = handle.trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
 
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setError("Geçerli bir e-posta adresi gir.");
+      return;
+    }
+    if (password.length < 6) {
+      setError("Şifre en az 6 karakter olmalı.");
+      return;
+    }
     if (cleanName.length < 2) {
       setError("Görünen ad en az 2 karakter olmalı.");
       return;
@@ -107,6 +160,20 @@ export function AuthModal({
       return;
     }
 
+    setSubmitting(true);
+    const { error: authError } = await signUpWithProfile({
+      email: cleanEmail,
+      password,
+      handle: cleanHandle,
+      displayName: cleanName,
+    });
+    setSubmitting(false);
+
+    if (authError) {
+      setError(authError.message || "Supabase kayıt işlemi başarısız oldu.");
+      return;
+    }
+
     onRegister({
       displayName: cleanName,
       handle: cleanHandle,
@@ -115,6 +182,8 @@ export function AuthModal({
       favoriteGames,
     });
 
+    setEmail("");
+    setPassword("");
     setDisplayName("");
     setHandle("");
     setCity("");
@@ -135,6 +204,20 @@ export function AuthModal({
       >
         <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setMode("login");
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                mode === "login"
+                  ? "bg-[#6d4aff] text-white"
+                  : "bg-white/[0.04] text-slate-300 hover:text-white"
+              }`}
+            >
+              Giriş Yap
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -173,11 +256,84 @@ export function AuthModal({
           </button>
         </div>
 
-        {mode === "register" ? (
-          <form onSubmit={handleSubmit} className="space-y-3">
+        {mode === "login" ? (
+          <form onSubmit={handleLogin} className="space-y-3">
             <p className="text-[11px] text-slate-400">
-              Para/ödeme yoktur. Profilin moderasyon kontrolünden geçer ve tarayıcıda saklanır.
+              Supabase hesabınla giriş yap; profil bilgilerin otomatik senkronize edilir.
             </p>
+
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="E-posta (ör: oyuncu@mail.com)"
+              className="w-full rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+            />
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Şifre"
+              className="w-full rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+            />
+
+            {error && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {error}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/10 px-4 py-2 text-xs text-slate-300 hover:bg-white/5"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="rounded-lg bg-[#6d4aff] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7b5cff] disabled:opacity-50"
+              >
+                {submitting ? "Giriş yapılıyor..." : "Giriş Yap"}
+              </button>
+            </div>
+          </form>
+        ) : mode === "register" ? (
+          <form onSubmit={handleRegisterSubmit} className="space-y-3">
+            <p className="text-[11px] text-slate-400">
+              Para/ödeme yoktur. Hesabın Supabase Auth ile açılır ve profilin moderasyon kontrolünden geçer.
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="E-posta (ör: oyuncu@mail.com)"
+                className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+              />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="Şifre (en az 6 karakter)"
+                className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+              />
+            </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <input
@@ -272,9 +428,10 @@ export function AuthModal({
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-[#6d4aff] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7b5cff]"
+                disabled={submitting}
+                className="rounded-lg bg-[#6d4aff] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7b5cff] disabled:opacity-50"
               >
-                Hesap Oluştur
+                {submitting ? "Kaydediliyor..." : "Hesap Oluştur"}
               </button>
             </div>
           </form>
@@ -310,7 +467,8 @@ export function AuthModal({
             {currentUserId !== "u_me" && defaultUser && (
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  await signOutUser();
                   onSwitchUser("u_me");
                   onClose();
                 }}
