@@ -43,6 +43,13 @@ type GameItem = {
   slug?: GameSlug;
 };
 
+type SessionUserSummary = {
+  id: string;
+  email?: string;
+  handle: string;
+  displayName: string;
+};
+
 const GAMES: GameItem[] = [
   { id: "Tümü", name: "Tüm Oyunlar", tag: "Hepsi", badge: "ALL", accent: "#71717a" },
   { id: "League of Legends", name: "League of Legends", tag: "MOBA", badge: "LOL", accent: "#c89b3c", logo: "/games/lol.png", slug: "lol" },
@@ -119,7 +126,11 @@ export default function HomePage() {
   const [activeChip, setActiveChip] = useState<string>("Tümü");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Sosyal / Oda / Profil state (localStorage kalıcılıklı)
+  // Gerçek Supabase oturumu (mock kullanıcı fallback kapalı)
+  const [authUser, setAuthUser] = useState<SessionUserSummary | null>(null);
+  const sessionUserId = authUser?.id ?? null;
+
+  // Sosyal / Oda / Profil state
   const [socialStore, dispatchSocial] = useReducer(
     socialReducer,
     undefined,
@@ -154,7 +165,13 @@ export default function HomePage() {
   const [ledColor, setLedColor] = useState("#7c5cff");
   const [ledIntensity, setLedIntensity] = useState(18);
 
-  const currentUser = socialStore.users[socialStore.currentUserId];
+  const currentUser = authUser
+    ? socialStore.users[authUser.id] ?? {
+        id: authUser.id,
+        handle: authUser.handle,
+        displayName: authUser.displayName,
+      }
+    : null;
 
   useEffect(() => {
     setSocialHydrated(true);
@@ -167,7 +184,13 @@ export default function HomePage() {
       user: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null
     ) => {
       if (!active) return;
-      if (!user) return;
+
+      if (!user) {
+        setAuthUser(null);
+        clearSocialSnapshot();
+        dispatchSocial({ type: "RESET_SOCIAL_STORE" });
+        return;
+      }
 
       const metaHandle =
         typeof user.user_metadata?.handle === "string"
@@ -178,10 +201,19 @@ export default function HomePage() {
           ? user.user_metadata.display_name
           : metaHandle;
 
+      const summary: SessionUserSummary = {
+        id: user.id,
+        email: user.email,
+        handle: metaHandle.toLowerCase(),
+        displayName: metaDisplay,
+      };
+
+      setAuthUser(summary);
+
       dispatchSocial({
         type: "REGISTER_USER",
-        displayName: metaDisplay,
-        handle: metaHandle.toLowerCase(),
+        displayName: summary.displayName,
+        handle: summary.handle,
         favoriteGames: ["valorant"],
       });
       dispatchSocial({ type: "SWITCH_USER", userId: user.id });
@@ -204,9 +236,9 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (!socialHydrated) return;
+    if (!socialHydrated || !sessionUserId) return;
     saveSocialSnapshot(socialStore);
-  }, [socialStore, socialHydrated]);
+  }, [socialStore, socialHydrated, sessionUserId]);
 
   useEffect(() => {
     try {
@@ -369,24 +401,26 @@ export default function HomePage() {
 
   const joinedPostIds = useMemo(() => {
     const set = new Set<string>();
-    const meId = socialStore.currentUserId;
+    if (!sessionUserId) return set;
     for (const room of Object.values(socialStore.rooms)) {
-      const inRoom = room.participants.some((p) => p.userId === meId);
+      const inRoom = room.participants.some((p) => p.userId === sessionUserId);
       if (inRoom && room.postId) {
         set.add(String(room.postId));
       }
     }
     return set;
-  }, [socialStore.rooms, socialStore.currentUserId]);
+  }, [socialStore.rooms, sessionUserId]);
 
   const selectedSocialGame: GameSlug | "all" =
     selectedGame === "Tümü" || selectedGame === "Diğer / Sohbet"
       ? "all"
       : mapGameToSlug(selectedGame);
 
-  const pendingIncomingCount = socialStore.friendRequests.filter(
-    (r) => r.status === "pending" && r.toUserId === socialStore.currentUserId
-  ).length;
+  const pendingIncomingCount = sessionUserId
+    ? socialStore.friendRequests.filter(
+        (r) => r.status === "pending" && r.toUserId === sessionUserId
+      ).length
+    : 0;
 
   const ledBoxShadow = ledEnabled
     ? `inset 0 0 ${ledIntensity}px ${ledColor}, inset 0 0 ${ledIntensity * 2}px ${ledColor}55`
@@ -519,7 +553,7 @@ export default function HomePage() {
                   onClick={() => setIsAuthModalOpen(true)}
                   className="rounded-xl border border-white/10 bg-[#151c2c] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-white/20 hover:text-white"
                 >
-                  {currentUser ? `@${currentUser.handle}` : "Kayıt Ol"}
+                  {currentUser ? `@${currentUser.handle}` : "Giriş Yap"}
                 </button>
                 <button
                   type="button"
@@ -727,6 +761,10 @@ export default function HomePage() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    if (!sessionUserId) {
+                                      setIsAuthModalOpen(true);
+                                      return;
+                                    }
                                     const roomId = `room_post_${String(postKey)}`;
                                     if (isJoined) {
                                       dispatchSocial({ type: "LEAVE_ROOM", roomId });
@@ -986,14 +1024,20 @@ export default function HomePage() {
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
-        currentUserId={socialStore.currentUserId}
+        currentUserId={sessionUserId ?? ""}
         users={socialStore.users}
         onRegister={(payload) =>
           dispatchSocial({ type: "REGISTER_USER", ...payload })
         }
-        onSwitchUser={(userId) =>
-          dispatchSocial({ type: "SWITCH_USER", userId })
-        }
+        onSwitchUser={(userId) => {
+          if (!userId) {
+            setAuthUser(null);
+            clearSocialSnapshot();
+            dispatchSocial({ type: "RESET_SOCIAL_STORE" });
+            return;
+          }
+          dispatchSocial({ type: "SWITCH_USER", userId });
+        }}
       />
     </div>
   );

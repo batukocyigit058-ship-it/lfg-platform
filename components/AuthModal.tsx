@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GAME_LABELS } from "@/lib/mockSocial";
 import { guardSocialText } from "@/lib/socialHelpers";
 import {
@@ -36,6 +36,14 @@ const ALL_GAMES: GameSlug[] = [
   "roblox",
 ];
 
+const MOCK_USER_IDS = new Set([
+  "u_me",
+  "u_deniz",
+  "u_ece",
+  "u_mert",
+  "u_arda",
+]);
+
 export function AuthModal({
   isOpen,
   onClose,
@@ -56,7 +64,19 @@ export function AuthModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (isOpen) {
+      setMode("login");
+      setError(null);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const activeUser =
+    currentUserId && !MOCK_USER_IDS.has(currentUserId)
+      ? users[currentUserId] ?? null
+      : null;
 
   function toggleGame(slug: GameSlug) {
     setFavoriteGames((prev) =>
@@ -145,8 +165,8 @@ export function AuthModal({
       return;
     }
 
-    const isHandleTaken = Object.values(users).some(
-      (u) => u.handle.toLowerCase() === cleanHandle
+    const isHandleTaken = Object.entries(users).some(
+      ([id, u]) => !MOCK_USER_IDS.has(id) && u.handle.toLowerCase() === cleanHandle
     );
     if (isHandleTaken) {
       setError(`@${cleanHandle} kullanıcı adı zaten kullanımda.`);
@@ -206,8 +226,6 @@ export function AuthModal({
     setBio("");
     onClose();
   }
-
-  const defaultUser = users["u_me"];
 
   return (
     <div
@@ -359,7 +377,7 @@ export function AuthModal({
                   setDisplayName(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="Görünen ad (ör: Kerem)"
+                placeholder="Görünen ad"
                 className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
               />
               <input
@@ -369,7 +387,7 @@ export function AuthModal({
                   setHandle(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="Kullanıcı adı (ör: kerem_tr)"
+                placeholder="Kullanıcı adı (ör: oyuncu_tr)"
                 className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
               />
             </div>
@@ -452,45 +470,35 @@ export function AuthModal({
             </div>
           </form>
         ) : (
-          <div className="space-y-2">
-            {Object.values(users).map((u) => {
-              const isCurrent = u.id === currentUserId;
-              return (
-                <button
-                  key={u.id}
-                  type="button"
-                  onClick={() => {
-                    onSwitchUser(u.id);
-                    onClose();
-                  }}
-                  className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
-                    isCurrent
-                      ? "border-[#6d4aff] bg-[#6d4aff]/15 text-white"
-                      : "border-white/10 bg-[#0c101a] text-slate-200 hover:border-white/25"
-                  }`}
-                >
-                  <div>
-                    <p className="font-semibold">{u.displayName}</p>
-                    <p className="text-[11px] text-slate-400">@{u.handle}</p>
-                  </div>
-                  <span className="text-[11px] font-medium">
-                    {isCurrent ? "Aktif" : "Geçiş Yap"}
-                  </span>
-                </button>
-              );
-            })}
+          <div className="space-y-3">
+            {activeUser ? (
+              <div className="flex items-center justify-between rounded-xl border border-[#6d4aff] bg-[#6d4aff]/15 px-3.5 py-2.5 text-xs text-white">
+                <div>
+                  <p className="font-semibold">{activeUser.displayName}</p>
+                  <p className="text-[11px] text-slate-300">@{activeUser.handle}</p>
+                </div>
+                <span className="text-[11px] font-medium">Aktif Oturum</span>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-white/10 bg-[#0c101a] px-3.5 py-3 text-xs text-slate-400">
+                Şu an aktif Supabase oturumu yok. Giriş Yap sekmesinden hesabınla giriş yap.
+              </div>
+            )}
 
-            {currentUserId !== "u_me" && defaultUser && (
+            {activeUser && (
               <button
                 type="button"
                 onClick={async () => {
+                  setSubmitting(true);
                   await signOutUser();
-                  onSwitchUser("u_me");
+                  setSubmitting(false);
+                  onSwitchUser("");
                   onClose();
                 }}
-                className="mt-2 w-full rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+                disabled={submitting}
+                className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
               >
-                Oturumu Kapat (@{defaultUser.handle} hesabına dön)
+                {submitting ? "Çıkış yapılıyor..." : "Oturumu Kapat"}
               </button>
             )}
           </div>
