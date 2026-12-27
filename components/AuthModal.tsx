@@ -94,9 +94,25 @@ export function AuthModal({
       return;
     }
 
-    const authUserId = data?.user?.id;
-    if (authUserId && users[authUserId]) {
-      onSwitchUser(authUserId);
+    const authUser = data?.user;
+    if (authUser) {
+      const metaHandle =
+        typeof authUser.user_metadata?.handle === "string"
+          ? authUser.user_metadata.handle
+          : authUser.email?.split("@")[0] ?? "oyuncu";
+      const metaDisplay =
+        typeof authUser.user_metadata?.display_name === "string"
+          ? authUser.user_metadata.display_name
+          : metaHandle;
+
+      if (!users[authUser.id]) {
+        onRegister({
+          displayName: metaDisplay,
+          handle: metaHandle.toLowerCase(),
+          favoriteGames: ["valorant"],
+        });
+      }
+      onSwitchUser(authUser.id);
     }
 
     setEmail("");

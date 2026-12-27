@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AuthModal } from "@/components/AuthModal";
 import { LfgSidebar, type SidebarGameItem } from "@/components/LfgSidebar";
 import { SocialHubSection } from "@/components/SocialHubSection";
+import { supabase } from "@/lib/supabaseClient";
 import {
   clearSocialSnapshot,
   loadSocialSnapshot,
@@ -157,6 +158,49 @@ export default function HomePage() {
 
   useEffect(() => {
     setSocialHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const syncAuthUser = (
+      user: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null
+    ) => {
+      if (!active) return;
+      if (!user) return;
+
+      const metaHandle =
+        typeof user.user_metadata?.handle === "string"
+          ? user.user_metadata.handle
+          : user.email?.split("@")[0] ?? "oyuncu";
+      const metaDisplay =
+        typeof user.user_metadata?.display_name === "string"
+          ? user.user_metadata.display_name
+          : metaHandle;
+
+      dispatchSocial({
+        type: "REGISTER_USER",
+        displayName: metaDisplay,
+        handle: metaHandle.toLowerCase(),
+        favoriteGames: ["valorant"],
+      });
+      dispatchSocial({ type: "SWITCH_USER", userId: user.id });
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      syncAuthUser(data.session?.user ?? null);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      syncAuthUser(session?.user ?? null);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
