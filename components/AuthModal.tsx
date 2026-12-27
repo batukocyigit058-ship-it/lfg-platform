@@ -23,6 +23,7 @@ interface AuthModalProps {
     favoriteGames: GameSlug[];
   }) => void;
   onSwitchUser: (userId: string) => void;
+  onSignOut?: () => void | Promise<void>;
 }
 
 const ALL_GAMES: GameSlug[] = [
@@ -51,6 +52,7 @@ export function AuthModal({
   users,
   onRegister,
   onSwitchUser,
+  onSignOut,
 }: AuthModalProps) {
   const [mode, setMode] = useState<"login" | "register" | "switch">("login");
   const [email, setEmail] = useState("");
@@ -491,6 +493,7 @@ export function AuthModal({
                 onClick={async () => {
                   setSubmitting(true);
                   await signOutUser();
+                  await onSignOut?.();
                   setSubmitting(false);
                   onSwitchUser("");
                   onClose();

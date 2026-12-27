@@ -6,6 +6,7 @@ import { AuthModal } from "@/components/AuthModal";
 import { LfgSidebar, type SidebarGameItem } from "@/components/LfgSidebar";
 import { SocialHubSection } from "@/components/SocialHubSection";
 import { supabase } from "@/lib/supabaseClient";
+import { signOutUser } from "@/lib/authService";
 import {
   clearSocialSnapshot,
   loadSocialSnapshot,
@@ -172,6 +173,14 @@ export default function HomePage() {
         displayName: authUser.displayName,
       }
     : null;
+
+  const handleSignOut = useCallback(async () => {
+    await signOutUser();
+    setAuthUser(null);
+    clearSocialSnapshot();
+    dispatchSocial({ type: "RESET_SOCIAL_STORE" });
+    setIsAuthModalOpen(false);
+  }, []);
 
   useEffect(() => {
     setSocialHydrated(true);
@@ -555,6 +564,15 @@ export default function HomePage() {
                 >
                   {currentUser ? `@${currentUser.handle}` : "Giriş Yap"}
                 </button>
+                {currentUser && (
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
+                  >
+                    Çıkış Yap
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1038,6 +1056,7 @@ export default function HomePage() {
           }
           dispatchSocial({ type: "SWITCH_USER", userId });
         }}
+        onSignOut={handleSignOut}
       />
     </div>
   );
