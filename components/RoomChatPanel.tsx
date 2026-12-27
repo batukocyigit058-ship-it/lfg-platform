@@ -64,7 +64,6 @@ export function RoomChatPanel({
   const [sending, setSending] = useState(false);
 
   const roomId = room?.id ?? null;
-  const roomMessages = (room?.messages ?? []) as RoomMessage[];
 
   useEffect(() => {
     if (!roomId) {
@@ -73,7 +72,7 @@ export function RoomChatPanel({
     }
 
     let cancelled = false;
-    setLiveMessages(roomMessages);
+    setLiveMessages((room?.messages ?? []) as RoomMessage[]);
 
     async function loadMessages(activeRoomId: string) {
       const { data, error: fetchError } = await supabase
@@ -132,7 +131,7 @@ export function RoomChatPanel({
       cancelled = true;
       void supabase.removeChannel(channel);
     };
-  }, [roomId, roomMessages]);
+  }, [roomId]);
 
   if (!room) {
     return (

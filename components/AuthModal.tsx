@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { GAME_LABELS } from "@/lib/mockSocial";
 import { guardSocialText } from "@/lib/socialHelpers";
+import { supabase } from "@/lib/supabaseClient";
 import {
   signInAndSyncProfile,
   signOutUser,
@@ -205,12 +206,15 @@ export function AuthModal({
       handle: cleanHandle,
       displayName: cleanName,
     });
-    setSubmitting(false);
 
     if (authError) {
+      setSubmitting(false);
       setError(authError.message || "Supabase kayıt işlemi başarısız oldu.");
       return;
     }
+
+    const { data: sessionData } = await supabase.auth.getSession();
+    setSubmitting(false);
 
     onRegister({
       displayName: cleanName,
@@ -219,6 +223,10 @@ export function AuthModal({
       bio: bio.trim() || undefined,
       favoriteGames,
     });
+
+    if (sessionData.session?.user?.id) {
+      onSwitchUser(sessionData.session.user.id);
+    }
 
     setEmail("");
     setPassword("");

@@ -17,6 +17,8 @@ import type { GameSlug, MainTab } from "@/types/social";
 
 type Post = {
   id?: string | number;
+  userId?: string | null;
+  user_id?: string | null;
   game?: string;
   title?: string;
   description?: string;
@@ -122,6 +124,8 @@ export default function HomePage() {
   const [selectedGame, setSelectedGame] = useState("Tümü");
   const [activeChip, setActiveChip] = useState<string>("Tümü");
   const [searchQuery, setSearchQuery] = useState("");
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
 
   // Gerçek Supabase oturumu (mock kullanıcı fallback kapalı)
   const [authUser, setAuthUser] = useState<SessionUserSummary | null>(null);
@@ -169,6 +173,11 @@ export default function HomePage() {
         displayName: authUser.displayName,
       }
     : null;
+
+  const getAccessToken = useCallback(async () => {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.access_token ?? null;
+  }, []);
 
   const handleSignOut = useCallback(async () => {
     await signOutUser();
@@ -303,6 +312,7 @@ export default function HomePage() {
 
   const fetchPosts = useCallback(async () => {
     setLoading(true);
+    setListError(null);
     try {
       const res = await fetch("/api/posts", { cache: "no-store" });
       if (!res.ok) throw new Error("İlanlar alınamadı.");
@@ -311,6 +321,7 @@ export default function HomePage() {
       setPosts(list);
     } catch (err) {
       console.error(err);
+      setListError("İlanlar yüklenirken bir sorun oluştu.");
     } finally {
       setLoading(false);
     }
@@ -319,6 +330,40 @@ export default function HomePage() {
   useEffect(() => {
     fetchPosts();
   }, [fetchPosts]);
+
+  const handleDeletePost = useCallback(
+    async (postId: string | number) => {
+      const key = String(postId);
+      const token = await getAccessToken();
+      if (!sessionUserId || !token) {
+        setIsAuthModalOpen(true);
+        return;
+      }
+
+      setDeletingPostId(key);
+      setListError(null);
+      try {
+        const res = await fetch(`/api/posts?id=${encodeURIComponent(key)}`, {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setListError(data.error || "İlan silinemedi.");
+          return;
+        }
+        setPosts((prev) => prev.filter((item) => String(item.id) !== key));
+        dispatchSocial({ type: "LEAVE_ROOM", roomId: `room_post_${key}` });
+      } catch {
+        setListError("Silme isteği sırasında sunucuya ulaşılamadı.");
+      } finally {
+        setDeletingPostId(null);
+      }
+    },
+    [getAccessToken, sessionUserId]
+  );
 
   const sidebarGames = useMemo<SidebarGameItem[]>(() => {
     const counts = new Map<string, number>();
@@ -337,6 +382,13 @@ export default function HomePage() {
     e.preventDefault();
     setFeedback(null);
 
+    const token = await getAccessToken();
+    if (!sessionUserId || !token) {
+      setIsPostModalOpen(false);
+      setIsAuthModalOpen(true);
+      return;
+    }
+
     const combinedNote = [title.trim(), description.trim()].filter(Boolean).join(" — ");
     if (combinedNote.length < 5) {
       setFeedback({ type: "error", text: "Lütfen en az 5 karakterlik başlık veya açıklama gir." });
@@ -351,7 +403,10 @@ export default function HomePage() {
     try {
       const res = await fetch("/api/posts", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           game,
           nickname: nickname.trim() || currentUser?.displayName || "Anonim Oyuncu",
@@ -596,6 +651,10 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (!sessionUserId) {
+                      setIsAuthModalOpen(true);
+                      return;
+                    }
                     setFeedback(null);
                     setIsPostModalOpen(true);
                   }}
@@ -682,6 +741,12 @@ export default function HomePage() {
                   <span className="text-xs text-slate-500">{filteredPosts.length} ilan</span>
                 </div>
 
+                {listError && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+                    {listError}
+                  </div>
+                )}
+
                 <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#111724] p-4 sm:p-5">
                   <div className="flex items-center gap-2 text-base font-bold text-white">
                     <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-rose-500/20 text-xs text-rose-400">
@@ -722,11 +787,17 @@ export default function HomePage() {
                     <div className="space-y-3">
                       {filteredPosts.map((post, idx) => {
                         const postKey = post.id ?? idx;
+                        const postKeyStr = String(postKey);
+                        const postOwnerId = post.userId ?? post.user_id ?? null;
+                        const canDelete = Boolean(
+                          sessionUserId && postOwnerId && postOwnerId === sessionUserId
+                        );
                         const gameKey = (post.game || "Valorant").toLowerCase();
                         const meta = gameMetaMap.get(gameKey);
                         const timeInfo = formatRelativeTime(post.created_at || post.createdAt);
-                        const isJoined = joinedPostIds.has(String(postKey));
-                        const slotsText = post.slots || roomSlotsByPostId.get(String(postKey)) || "";
+                        const isJoined = joinedPostIds.has(postKeyStr);
+                        const isDeleting = deletingPostId === postKeyStr;
+                        const slotsText = post.slots || roomSlotsByPostId.get(postKeyStr) || "";
                         const headline = post.title || post.note || post.description || post.content || "Oyun arkadaşı aranıyor";
                         const playerName = post.nickname || post.author || "Anonim Oyuncu";
 
@@ -793,11 +864,21 @@ export default function HomePage() {
                                 {timeInfo.text}
                               </span>
 
-                              <div className="flex items-center gap-2.5">
+                              <div className="flex items-center gap-2">
                                 {slotsText && (
                                   <span className="text-xs font-semibold text-slate-300">
                                     👥 {slotsText}
                                   </span>
+                                )}
+                                {canDelete && post.id !== undefined && (
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => handleDeletePost(post.id!)}
+                                    className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+                                  >
+                                    {isDeleting ? "Siliniyor..." : "Sil"}
+                                  </button>
                                 )}
                                 <button
                                   type="button"
@@ -806,14 +887,14 @@ export default function HomePage() {
                                       setIsAuthModalOpen(true);
                                       return;
                                     }
-                                    const roomId = `room_post_${String(postKey)}`;
+                                    const roomId = `room_post_${postKeyStr}`;
                                     if (isJoined) {
                                       dispatchSocial({ type: "LEAVE_ROOM", roomId });
                                     } else {
                                       dispatchSocial({
                                         type: "JOIN_ROOM",
                                         roomId,
-                                        postId: String(postKey),
+                                        postId: postKeyStr,
                                         gameSlug: mapGameToSlug(post.game),
                                         title: headline,
                                       });
