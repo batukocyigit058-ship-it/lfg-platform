@@ -8,6 +8,8 @@ import {
   signInAndSyncProfile,
   signOutUser,
   signUpWithProfile,
+  validateGmailAddress,
+  validateStrongPassword,
 } from "@/lib/authService";
 import type { GameSlug, UserProfile } from "@/types/social";
 
@@ -96,8 +98,9 @@ export function AuthModal({
     setError(null);
 
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes("@")) {
-      setError("Geçerli bir e-posta adresi gir.");
+    const emailErr = validateGmailAddress(cleanEmail);
+    if (emailErr) {
+      setError(emailErr);
       return;
     }
     if (!password) {
@@ -151,14 +154,18 @@ export function AuthModal({
     const cleanName = displayName.trim();
     const cleanHandle = handle.trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
 
-    if (!cleanEmail || !cleanEmail.includes("@")) {
-      setError("Geçerli bir e-posta adresi gir.");
+    const emailErr = validateGmailAddress(cleanEmail);
+    if (emailErr) {
+      setError(emailErr);
       return;
     }
-    if (password.length < 6) {
-      setError("Şifre en az 6 karakter olmalı.");
+
+    const passwordErr = validateStrongPassword(password);
+    if (passwordErr) {
+      setError(passwordErr);
       return;
     }
+
     if (cleanName.length < 2) {
       setError("Görünen ad en az 2 karakter olmalı.");
       return;
@@ -303,7 +310,7 @@ export function AuthModal({
         {mode === "login" ? (
           <form onSubmit={handleLogin} className="space-y-3">
             <p className="text-[11px] text-slate-400">
-              Supabase hesabınla giriş yap; profil bilgilerin otomatik senkronize edilir.
+              @gmail.com hesabınla giriş yap; profil bilgilerin otomatik senkronize edilir.
             </p>
 
             <input
@@ -313,7 +320,7 @@ export function AuthModal({
                 setEmail(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder="E-posta (ör: oyuncu@mail.com)"
+              placeholder="E-posta (ör: oyuncu@gmail.com)"
               className="w-full rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
             />
             <input
@@ -353,7 +360,7 @@ export function AuthModal({
         ) : mode === "register" ? (
           <form onSubmit={handleRegisterSubmit} className="space-y-3">
             <p className="text-[11px] text-slate-400">
-              Para/ödeme yoktur. Hesabın Supabase Auth ile açılır ve profilin moderasyon kontrolünden geçer.
+              Para/ödeme yoktur. Yalnızca @gmail.com kabul edilir; şifre en az 8 karakter, büyük/küçük harf ve rakam içermelidir.
             </p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -364,7 +371,7 @@ export function AuthModal({
                   setEmail(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="E-posta (ör: oyuncu@mail.com)"
+                placeholder="E-posta (ör: oyuncu@gmail.com)"
                 className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
               />
               <input
@@ -374,7 +381,7 @@ export function AuthModal({
                   setPassword(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="Şifre (en az 6 karakter)"
+                placeholder="Şifre (min 8, Aa1)"
                 className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
               />
             </div>

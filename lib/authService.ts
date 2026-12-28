@@ -1,20 +1,65 @@
 import { supabase } from "./supabaseClient";
 
+const GMAIL_REGEX = /^[a-z0-9._%+-]+@gmail\.com$/i;
+
+export function validateGmailAddress(email: string): string | null {
+  const clean = email.trim().toLowerCase();
+  if (!GMAIL_REGEX.test(clean)) {
+    return "Kayıt ve giriş için geçerli bir @gmail.com adresi gir.";
+  }
+  return null;
+}
+
+export function validateStrongPassword(password: string): string | null {
+  if (password.length < 8) {
+    return "Şifre en az 8 karakter olmalıdır.";
+  }
+  if (!/[a-z]/.test(password)) {
+    return "Şifre en az 1 küçük harf içermelidir.";
+  }
+  if (!/[A-Z]/.test(password)) {
+    return "Şifre en az 1 büyük harf içermelidir.";
+  }
+  if (!/[0-9]/.test(password)) {
+    return "Şifre en az 1 rakam içermelidir.";
+  }
+  return null;
+}
+
 export async function signUpWithProfile(params: {
   email: string;
   password: string;
   handle: string;
   displayName: string;
 }) {
-  const { email, password, handle, displayName } = params;
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const cleanHandle = params.handle.trim().toLowerCase();
+  const cleanDisplayName = params.displayName.trim();
+
+  const emailError = validateGmailAddress(normalizedEmail);
+  if (emailError) {
+    return { data: null, error: new Error(emailError) };
+  }
+
+  const passwordError = validateStrongPassword(params.password);
+  if (passwordError) {
+    return { data: null, error: new Error(passwordError) };
+  }
+
+  if (cleanHandle.length < 2 || cleanDisplayName.length < 2) {
+    return {
+      data: null,
+      error: new Error("Kullanıcı adı ve görünen ad en az 2 karakter olmalıdır."),
+    };
+  }
 
   const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
+    email: normalizedEmail,
+    password: params.password,
     options: {
       data: {
-        handle,
-        display_name: displayName,
+        handle: cleanHandle,
+        display_name: cleanDisplayName,
       },
     },
   });
@@ -22,12 +67,12 @@ export async function signUpWithProfile(params: {
   if (error) return { data: null, error };
 
   const user = data.user;
-  if (user) {
+  if (user && data.session) {
     const { error: profileError } = await supabase.from("profiles").upsert(
       {
         id: user.id,
-        handle: handle.trim().toLowerCase(),
-        display_name: displayName.trim(),
+        handle: cleanHandle,
+        display_name: cleanDisplayName,
       },
       { onConflict: "id" }
     );
@@ -41,8 +86,14 @@ export async function signUpWithProfile(params: {
 }
 
 export async function signInAndSyncProfile(email: string, password: string) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const emailError = validateGmailAddress(normalizedEmail);
+  if (emailError) {
+    return { data: null, error: new Error(emailError) };
+  }
+
   const { data, error } = await supabase.auth.signInWithPassword({
-    email,
+    email: normalizedEmail,
     password,
   });
 
@@ -52,21 +103,25 @@ export async function signInAndSyncProfile(email: string, password: string) {
   if (user) {
     const metaHandle =
       typeof user.user_metadata?.handle === "string"
-        ? user.user_metadata.handle
-        : user.email?.split("@")[0] ?? "oyuncu";
+        ? user.user_metadata.handle.trim().toLowerCase()
+        : user.email?.split("@")[0]?.toLowerCase() ?? "oyuncu";
     const metaDisplay =
       typeof user.user_metadata?.display_name === "string"
-        ? user.user_metadata.display_name
+        ? user.user_metadata.display_name.trim()
         : metaHandle;
 
-    await supabase.from("profiles").upsert(
+    const { error: profileError } = await supabase.from("profiles").upsert(
       {
         id: user.id,
-        handle: metaHandle.toLowerCase(),
+        handle: metaHandle,
         display_name: metaDisplay,
       },
       { onConflict: "id" }
     );
+
+    if (profileError) {
+      return { data, error: profileError };
+    }
   }
 
   return { data, error: null };
