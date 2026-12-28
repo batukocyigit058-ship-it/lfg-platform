@@ -141,15 +141,21 @@ export function LfgSidebar({
   return (
     <aside className="flex h-screen w-[290px] shrink-0 flex-col border-r border-white/[0.06] bg-[#0d131d] select-none">
       <div className="flex h-[68px] items-center gap-3 border-b border-white/[0.06] px-5">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#6366f1]/45 bg-[#182036] shadow-[0_0_16px_rgba(99,102,241,0.3)]">
-          <svg className="h-5 w-5 text-[#818cf8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-            <rect x="2" y="6" width="20" height="12" rx="4" />
-            <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" strokeLinecap="round" />
-          </svg>
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#6366f1]/45 bg-[#121A33] shadow-[0_0_16px_rgba(99,102,241,0.3)]">
+          <img
+            src="/rnd-logo.png"
+            alt="RND RealNightDuo logosu"
+            className="h-full w-full object-cover"
+          />
         </div>
-        <span className="bg-gradient-to-r from-[#58b4ff] via-[#8b7bff] to-[#6366f1] bg-clip-text text-[22px] font-extrabold tracking-tight text-transparent">
-          LFG.TR
-        </span>
+        <div className="flex flex-col leading-none">
+          <span className="bg-gradient-to-r from-[#58b4ff] via-[#8b7bff] to-[#6366f1] bg-clip-text text-[22px] font-extrabold tracking-tight text-transparent">
+            RND
+          </span>
+          <span className="mt-0.5 text-[10px] font-medium tracking-[0.08em] text-slate-400">
+            RealNightDuo
+          </span>
+        </div>
       </div>
 
       <div className="border-b border-white/[0.06] px-5 py-3.5">
