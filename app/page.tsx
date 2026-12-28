@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo, useCallback, useReducer } from "react";
+import React, { useEffect, useState, useMemo, useCallback, useReducer, useRef } from "react";
 import Link from "next/link";
 import { AuthModal } from "@/components/AuthModal";
 import { LfgSidebar, type SidebarGameItem } from "@/components/LfgSidebar";
@@ -56,6 +56,23 @@ type SessionUserSummary = {
 type RoomParticipantRow = {
   room_id: string;
   user_id: string;
+};
+
+type ActiveRoomState = {
+  roomId: string;
+  postId: string;
+  gameSlug: GameSlug;
+  gameName: string;
+  title: string;
+};
+
+type RoomMessageRow = {
+  id: string;
+  room_id: string;
+  user_id: string;
+  author_name: string;
+  content: string;
+  created_at: string;
 };
 
 const GAMES: GameItem[] = [
@@ -134,6 +151,15 @@ export default function HomePage() {
   const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
   const [dbParticipants, setDbParticipants] = useState<RoomParticipantRow[]>([]);
 
+  // Aktif tam ekran sohbet odası (Sosyal sekmesinden bağımsız)
+  const [activeRoom, setActiveRoom] = useState<ActiveRoomState | null>(null);
+  const [roomMessages, setRoomMessages] = useState<RoomMessageRow[]>([]);
+  const [roomInput, setRoomInput] = useState("");
+  const [roomLoading, setRoomLoading] = useState(false);
+  const [roomSending, setRoomSending] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const roomBottomRef = useRef<HTMLDivElement | null>(null);
+
   // Gerçek Supabase oturumu (mock kullanıcı fallback kapalı)
   const [authUser, setAuthUser] = useState<SessionUserSummary | null>(null);
   const sessionUserId = authUser?.id ?? null;
@@ -189,6 +215,7 @@ export default function HomePage() {
   const handleSignOut = useCallback(async () => {
     await signOutUser();
     setAuthUser(null);
+    setActiveRoom(null);
     clearSocialSnapshot();
     dispatchSocial({ type: "RESET_SOCIAL_STORE" });
     setIsAuthModalOpen(false);
@@ -224,6 +251,61 @@ export default function HomePage() {
       void supabase.removeChannel(channel);
     };
   }, [loadRoomParticipants]);
+
+  // Aktif sohbet odası mesajları ve Realtime dinleyici
+  useEffect(() => {
+    if (!activeRoom) return;
+    const roomId = activeRoom.roomId;
+    let cancelled = false;
+
+    const loadMessages = async () => {
+      setRoomLoading(true);
+      setRoomError(null);
+      const { data, error } = await supabase
+        .from("room_messages")
+        .select("id, room_id, user_id, author_name, content, created_at")
+        .eq("room_id", roomId)
+        .order("created_at", { ascending: true });
+
+      if (cancelled) return;
+      if (error) {
+        setRoomError("Mesajlar yüklenemedi: " + error.message);
+      } else if (Array.isArray(data)) {
+        setRoomMessages(data as RoomMessageRow[]);
+      }
+      setRoomLoading(false);
+    };
+
+    void loadMessages();
+
+    const channel = supabase
+      .channel(`room_chat_${roomId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "room_messages",
+          filter: `room_id=eq.${roomId}`,
+        },
+        (payload) => {
+          const incoming = payload.new as RoomMessageRow;
+          setRoomMessages((prev) =>
+            prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(channel);
+    };
+  }, [activeRoom]);
+
+  useEffect(() => {
+    roomBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [roomMessages]);
 
   useEffect(() => {
     let active = true;
@@ -395,6 +477,7 @@ export default function HomePage() {
           return;
         }
         setPosts((prev) => prev.filter((item) => String(item.id) !== key));
+        if (activeRoom?.postId === key) setActiveRoom(null);
         dispatchSocial({ type: "LEAVE_ROOM", roomId: `room_post_${key}` });
         void supabase
           .from("room_participants")
@@ -407,8 +490,61 @@ export default function HomePage() {
         setDeletingPostId(null);
       }
     },
-    [getAccessToken, sessionUserId]
+    [activeRoom?.postId, getAccessToken, sessionUserId]
   );
+
+  const handleSendRoomMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRoom || !sessionUserId || roomSending) return;
+    const text = roomInput.trim();
+    if (!text) return;
+
+    setRoomSending(true);
+    setRoomError(null);
+    const authorName = currentUser?.handle
+      ? `@${currentUser.handle}`
+      : currentUser?.displayName || "Oyuncu";
+
+    const { data, error } = await supabase
+      .from("room_messages")
+      .insert({
+        room_id: activeRoom.roomId,
+        user_id: sessionUserId,
+        author_name: authorName,
+        content: text,
+      })
+      .select("id, room_id, user_id, author_name, content, created_at")
+      .single();
+
+    if (error) {
+      setRoomError("Mesaj gönderilemedi: " + error.message);
+    } else {
+      setRoomInput("");
+      if (data) {
+        const row = data as RoomMessageRow;
+        setRoomMessages((prev) =>
+          prev.some((m) => m.id === row.id) ? prev : [...prev, row]
+        );
+      }
+    }
+    setRoomSending(false);
+  };
+
+  const handleLeaveActiveRoom = async () => {
+    if (!activeRoom || !sessionUserId) {
+      setActiveRoom(null);
+      return;
+    }
+    const roomId = activeRoom.roomId;
+    dispatchSocial({ type: "LEAVE_ROOM", roomId });
+    await supabase
+      .from("room_participants")
+      .delete()
+      .eq("room_id", roomId)
+      .eq("user_id", sessionUserId);
+    await loadRoomParticipants();
+    setActiveRoom(null);
+  };
 
   const sidebarGames = useMemo<SidebarGameItem[]>(() => {
     const counts = new Map<string, number>();
@@ -590,6 +726,133 @@ export default function HomePage() {
     ? `inset 0 0 ${ledIntensity}px ${ledColor}, inset 0 0 ${ledIntensity * 2}px ${ledColor}55`
     : "none";
 
+  // TAM EKRAN SOHBET ODASI GÖRÜNÜMÜ (Katıl / Odada butonuna basınca açılır)
+  if (activeRoom) {
+    const roomParticipantCount = dbParticipants.filter(
+      (r) => r.room_id === activeRoom.roomId
+    ).length;
+
+    return (
+      <div
+        className="relative flex min-h-screen w-full flex-col bg-[#0b0e17] text-zinc-100"
+        style={{ boxShadow: ledBoxShadow }}
+      >
+        {ledEnabled && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-50 transition-all duration-300"
+            style={{
+              border: `2px solid ${ledColor}99`,
+              boxShadow: `0 0 ${ledIntensity}px ${ledColor}66, inset 0 0 ${ledIntensity}px ${ledColor}66`,
+            }}
+          />
+        )}
+
+        <header className="sticky top-0 z-40 flex h-[68px] items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0e1320]/95 px-4 backdrop-blur-md sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setActiveRoom(null)}
+              className="shrink-0 rounded-xl border border-white/10 bg-[#151c2c] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:text-white"
+            >
+              ← İlanlara Dön
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-bold text-white sm:text-base">
+                {activeRoom.title}
+              </h1>
+              <p className="truncate text-[11px] text-slate-400">
+                {activeRoom.gameName} • {Math.max(1, roomParticipantCount)}/5 Oyuncu Odada
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleLeaveActiveRoom()}
+            className="shrink-0 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+          >
+            Odadan Ayrıl
+          </button>
+        </header>
+
+        <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-3 overflow-y-auto px-4 py-5 sm:px-6">
+          {roomError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+              {roomError}
+            </div>
+          )}
+
+          {roomLoading ? (
+            <div className="my-auto rounded-2xl border border-white/[0.07] bg-[#111724] p-8 text-center text-sm text-slate-400">
+              Sohbet odası yükleniyor...
+            </div>
+          ) : roomMessages.length === 0 ? (
+            <div className="my-auto rounded-2xl border border-dashed border-white/10 bg-[#111724]/70 p-10 text-center">
+              <p className="text-sm font-semibold text-slate-200">Bu odada henüz mesaj yok.</p>
+              <p className="mt-1 text-xs text-slate-400">
+                İlk mesajı yazarak takım arkadaşlarınla koordinasyona başla!
+              </p>
+            </div>
+          ) : (
+            roomMessages.map((msg) => {
+              const isMine = Boolean(sessionUserId && msg.user_id === sessionUserId);
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex max-w-[82%] flex-col ${
+                    isMine ? "self-end items-end" : "self-start items-start"
+                  }`}
+                >
+                  <span className="mb-1 px-1 text-[11px] text-slate-400">
+                    {msg.author_name || "Oyuncu"}
+                  </span>
+                  <div
+                    className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                      isMine
+                        ? "bg-[#6d4aff] text-white"
+                        : "border border-white/[0.08] bg-[#171e2f] text-slate-100"
+                    }`}
+                  >
+                    {msg.content}
+                  </div>
+                </div>
+              );
+            })
+          )}
+          <div ref={roomBottomRef} />
+        </main>
+
+        <footer className="sticky bottom-0 z-40 border-t border-white/[0.08] bg-[#0e1320]/95 px-4 py-3 backdrop-blur-md sm:px-6">
+          <form
+            onSubmit={handleSendRoomMessage}
+            className="mx-auto flex w-full max-w-4xl items-center gap-2.5"
+          >
+            <input
+              type="text"
+              value={roomInput}
+              onChange={(e) => setRoomInput(e.target.value)}
+              placeholder={
+                sessionUserId
+                  ? "Odaya mesaj yaz..."
+                  : "Mesaj yazmak için giriş yapmalısın"
+              }
+              disabled={!sessionUserId || roomSending}
+              className="flex-1 rounded-xl border border-white/10 bg-[#141b2b] px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-[#6d4aff] disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={!sessionUserId || !roomInput.trim() || roomSending}
+              className="rounded-xl bg-[#6d4aff] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#7b5cff] disabled:opacity-50"
+            >
+              {roomSending ? "..." : "Gönder"}
+            </button>
+          </form>
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div
       className="relative min-h-screen w-full overflow-x-clip bg-[#0b0e17] text-zinc-100 transition-shadow duration-300"
@@ -632,7 +895,7 @@ export default function HomePage() {
                   {activeSection === "sosyal"
                     ? socialTab === "profil"
                       ? "Profil"
-                      : "Sosyal & Odalar"
+                      : "Sosyal"
                     : selectedGame === "Tümü"
                     ? "Tüm Oyunlar"
                     : selectedGame}
@@ -963,40 +1226,47 @@ export default function HomePage() {
                                     }
                                     const roomId = `room_post_${postKeyStr}`;
                                     setListError(null);
+
                                     if (isJoined) {
-                                      dispatchSocial({ type: "LEAVE_ROOM", roomId });
-                                      void supabase
-                                        .from("room_participants")
-                                        .delete()
-                                        .eq("room_id", roomId)
-                                        .eq("user_id", sessionUserId)
-                                        .then(() => loadRoomParticipants());
-                                    } else {
-                                      if (activeJoinedRoomId && activeJoinedRoomId !== roomId) {
-                                        setListError(
-                                          "Zaten aktif bir odadasın. Başka bir odaya katılmak için önce mevcut odadan çık."
-                                        );
-                                        setActiveSection("sosyal");
-                                        setSocialTab("kesfet");
-                                        return;
-                                      }
-                                      dispatchSocial({
-                                        type: "JOIN_ROOM",
+                                      setActiveRoom({
                                         roomId,
                                         postId: postKeyStr,
                                         gameSlug: mapGameToSlug(post.game),
+                                        gameName: post.game || "Oyun",
                                         title: headline,
                                       });
-                                      void supabase
-                                        .from("room_participants")
-                                        .upsert(
-                                          { room_id: roomId, user_id: sessionUserId },
-                                          { onConflict: "room_id,user_id" }
-                                        )
-                                        .then(() => loadRoomParticipants());
-                                      setActiveSection("sosyal");
-                                      setSocialTab("kesfet");
+                                      return;
                                     }
+
+                                    if (activeJoinedRoomId && activeJoinedRoomId !== roomId) {
+                                      setListError(
+                                        "Zaten aktif bir odadasın. Başka bir odaya katılmak için önce mevcut odadan çık."
+                                      );
+                                      return;
+                                    }
+
+                                    dispatchSocial({
+                                      type: "JOIN_ROOM",
+                                      roomId,
+                                      postId: postKeyStr,
+                                      gameSlug: mapGameToSlug(post.game),
+                                      title: headline,
+                                    });
+                                    void supabase
+                                      .from("room_participants")
+                                      .upsert(
+                                        { room_id: roomId, user_id: sessionUserId },
+                                        { onConflict: "room_id,user_id" }
+                                      )
+                                      .then(() => loadRoomParticipants());
+
+                                    setActiveRoom({
+                                      roomId,
+                                      postId: postKeyStr,
+                                      gameSlug: mapGameToSlug(post.game),
+                                      gameName: post.game || "Oyun",
+                                      title: headline,
+                                    });
                                   }}
                                   className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white transition ${
                                     isJoined
