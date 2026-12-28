@@ -277,6 +277,15 @@ export function RoomChatPanel({
   }
 
   const activeRoom = room;
+  const participantIds = new Set(activeRoom.participants.map((p) => p.userId));
+  for (const msg of liveMessages) {
+    participantIds.add(msg.senderId);
+  }
+  const effectiveParticipantCount = Math.max(
+    activeRoom.participants.length,
+    participantIds.size
+  );
+
   const myParticipant = activeRoom.participants.find(
     (p) => p.userId === currentUserId
   );
@@ -349,7 +358,7 @@ export function RoomChatPanel({
         <div>
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-              {GAME_LABELS[activeRoom.gameSlug]} • {activeRoom.participants.length}/
+              {GAME_LABELS[activeRoom.gameSlug]} • {effectiveParticipantCount}/
               {activeRoom.maxPlayers} Kişi
             </span>
             <span
@@ -395,20 +404,23 @@ export function RoomChatPanel({
       </div>
 
       <div className="flex flex-wrap gap-1.5">
-        {activeRoom.participants.map((p) => {
-          const user = users[p.userId];
+        {Array.from(participantIds).map((userId) => {
+          const participant = activeRoom.participants.find(
+            (p) => p.userId === userId
+          );
+          const user = users[userId];
           const status = user?.status ?? "online";
           return (
             <span
-              key={p.userId}
+              key={userId}
               className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs"
             >
               <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} />
-              <span>{resolveUserName(p.userId)}</span>
-              {p.role === "host" && (
+              <span>{resolveUserName(userId)}</span>
+              {participant?.role === "host" && (
                 <span className="text-[10px] text-amber-400">Kurucu</span>
               )}
-              {p.ready && (
+              {participant?.ready && (
                 <span className="text-[10px] text-emerald-400">Hazır</span>
               )}
             </span>

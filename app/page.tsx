@@ -491,6 +491,15 @@ export default function HomePage() {
     return map;
   }, [socialStore.rooms]);
 
+  const activeJoinedRoomId = useMemo(() => {
+    if (!sessionUserId) return null;
+    for (const room of Object.values(socialStore.rooms)) {
+      const inRoom = room.participants.some((p) => p.userId === sessionUserId);
+      if (inRoom) return room.id;
+    }
+    return null;
+  }, [socialStore.rooms, sessionUserId]);
+
   const joinedPostIds = useMemo(() => {
     const set = new Set<string>();
     if (!sessionUserId) return set;
@@ -902,9 +911,18 @@ export default function HomePage() {
                                       return;
                                     }
                                     const roomId = `room_post_${postKeyStr}`;
+                                    setListError(null);
                                     if (isJoined) {
                                       dispatchSocial({ type: "LEAVE_ROOM", roomId });
                                     } else {
+                                      if (activeJoinedRoomId && activeJoinedRoomId !== roomId) {
+                                        setListError(
+                                          "Zaten aktif bir odadasın. Başka bir odaya katılmak için önce mevcut odadan çık."
+                                        );
+                                        setActiveSection("sosyal");
+                                        setSocialTab("kesfet");
+                                        return;
+                                      }
                                       dispatchSocial({
                                         type: "JOIN_ROOM",
                                         roomId,
@@ -919,7 +937,9 @@ export default function HomePage() {
                                   className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white transition ${
                                     isJoined
                                       ? "bg-emerald-600 hover:bg-emerald-500"
-                                      : "bg-[#6d4aff] hover:bg-[#7d5eff]"
+                                      : activeJoinedRoomId
+                                        ? "bg-zinc-700 hover:bg-zinc-600"
+                                        : "bg-[#6d4aff] hover:bg-[#7d5eff]"
                                   }`}
                                 >
                                   {isJoined ? "Odada" : "Katıl"}
