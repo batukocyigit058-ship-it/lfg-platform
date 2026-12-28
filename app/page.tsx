@@ -235,6 +235,7 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    if (!sessionUserId) return;
     void loadRoomParticipants();
 
     const channel = supabase
@@ -251,7 +252,7 @@ export default function HomePage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [loadRoomParticipants]);
+  }, [loadRoomParticipants, sessionUserId]);
 
   // Aktif sohbet odası mesajları ve Realtime dinleyici
   useEffect(() => {
@@ -1209,7 +1210,7 @@ export default function HomePage() {
                         const timeInfo = formatRelativeTime(post.created_at || post.createdAt);
                         const isJoined = joinedPostIds.has(postKeyStr);
                         const isDeleting = deletingPostId === postKeyStr;
-                        const slotsText = post.slots || roomSlotsByPostId.get(postKeyStr) || "";
+                        const slotsText = roomSlotsByPostId.get(postKeyStr) || post.slots || "1/5";
                         const headline = post.title || post.note || post.description || post.content || "Oyun arkadaşı aranıyor";
                         const playerName = post.nickname || post.author || "Anonim Oyuncu";
 
