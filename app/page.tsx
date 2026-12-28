@@ -31,6 +31,8 @@ type Post = {
   ageGroup?: "18-" | "18+";
   mic?: boolean;
   slots?: string;
+  maxPlayers?: number;
+  max_players?: number;
   isLive?: boolean;
   created_at?: string;
   createdAt?: string;
@@ -64,6 +66,7 @@ type ActiveRoomState = {
   gameSlug: GameSlug;
   gameName: string;
   title: string;
+  maxPlayers: number;
 };
 
 type RoomMessageRow = {
@@ -74,6 +77,8 @@ type RoomMessageRow = {
   content: string;
   created_at: string;
 };
+
+const MAX_PLAYER_OPTIONS = [2, 3, 4, 5, 6, 8, 10] as const;
 
 const GAMES: GameItem[] = [
   { id: "Tümü", name: "Tüm Oyunlar", tag: "Hepsi", badge: "ALL", accent: "#71717a" },
@@ -129,6 +134,19 @@ function mapGameToSlug(gameName?: string): GameSlug {
   return "valorant";
 }
 
+function parseMaxPlayers(post: Post): number {
+  const rawNum = post.maxPlayers ?? post.max_players;
+  if (typeof rawNum === "number" && Number.isFinite(rawNum) && rawNum >= 2) {
+    return Math.min(20, Math.floor(rawNum));
+  }
+  const match = post.slots?.match(/\/\s*(\d+)/);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isFinite(parsed) && parsed >= 2) return Math.min(20, parsed);
+  }
+  return 5;
+}
+
 function formatRelativeTime(iso?: string): { text: string; live: boolean } {
   if (!iso) return { text: "Canlı", live: true };
   const date = new Date(iso);
@@ -151,7 +169,6 @@ export default function HomePage() {
   const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
   const [dbParticipants, setDbParticipants] = useState<RoomParticipantRow[]>([]);
 
-  // Aktif tam ekran sohbet odası (Sosyal sekmesinden bağımsız)
   const [activeRoom, setActiveRoom] = useState<ActiveRoomState | null>(null);
   const [roomMessages, setRoomMessages] = useState<RoomMessageRow[]>([]);
   const [roomInput, setRoomInput] = useState("");
@@ -161,11 +178,9 @@ export default function HomePage() {
   const [roomNotice, setRoomNotice] = useState<string | null>(null);
   const roomBottomRef = useRef<HTMLDivElement | null>(null);
 
-  // Gerçek Supabase oturumu (mock kullanıcı fallback kapalı)
   const [authUser, setAuthUser] = useState<SessionUserSummary | null>(null);
   const sessionUserId = authUser?.id ?? null;
 
-  // Sosyal / Oda / Profil state
   const [socialStore, dispatchSocial] = useReducer(
     socialReducer,
     undefined,
@@ -175,18 +190,16 @@ export default function HomePage() {
   const [socialTab, setSocialTab] = useState<MainTab>("kesfet");
   const [socialHydrated, setSocialHydrated] = useState(false);
 
-  // Modallar
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
-  // Kişisel favoriler & açılır/kapanır Tüm Oyunlar
   const [favoriteGameIds, setFavoriteGameIds] = useState<string[]>([]);
   const [allGamesOpen, setAllGamesOpen] = useState(true);
 
-  // Form state
   const [game, setGame] = useState("Valorant");
   const [nickname, setNickname] = useState("");
   const [rank, setRank] = useState("Belirtilmedi");
+  const [maxPlayers, setMaxPlayers] = useState<number>(5);
   const [ageGroup, setAgeGroup] = useState<"18-" | "18+">("18+");
   const [mic, setMic] = useState(true);
   const [title, setTitle] = useState("");
@@ -195,7 +208,6 @@ export default function HomePage() {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // 4-Edge LED Ambient state
   const [ledEnabled, setLedEnabled] = useState(true);
   const [ledColor, setLedColor] = useState("#7c5cff");
   const [ledIntensity, setLedIntensity] = useState(18);
@@ -254,7 +266,6 @@ export default function HomePage() {
     };
   }, [loadRoomParticipants, sessionUserId]);
 
-  // Aktif sohbet odası mesajları ve Realtime dinleyici
   useEffect(() => {
     if (!activeRoom) return;
     const roomId = activeRoom.roomId;
@@ -612,6 +623,8 @@ export default function HomePage() {
           rank,
           ageGroup,
           mic,
+          maxPlayers,
+          slots: `1/${maxPlayers}`,
           title: title.trim(),
           description: description.trim(),
           content: combinedNote,
@@ -627,6 +640,7 @@ export default function HomePage() {
       setFeedback({ type: "success", text: "İlanın başarıyla yayınlandı!" });
       setTitle("");
       setDescription("");
+      setMaxPlayers(5);
       await fetchPosts();
       setTimeout(() => {
         setIsPostModalOpen(false);
@@ -672,34 +686,35 @@ export default function HomePage() {
     return map;
   }, []);
 
-  const roomSlotsByPostId = useMemo(() => {
-    const map = new Map<string, string>();
-    const dbCounts = new Map<string, Set<string>>();
+  const roomActiveCountByPostId = useMemo(() => {
+    const map = new Map<string, number>();
+    const dbUsers = new Map<string, Set<string>>();
 
     for (const row of dbParticipants) {
       if (!row.room_id.startsWith("room_post_")) continue;
       const postId = row.room_id.replace("room_post_", "");
-      const set = dbCounts.get(postId) ?? new Set<string>();
+      const set = dbUsers.get(postId) ?? new Set<string>();
       set.add(row.user_id);
-      dbCounts.set(postId, set);
+      dbUsers.set(postId, set);
     }
 
-    for (const room of Object.values(socialStore.rooms)) {
-      if (!room.postId) continue;
-      const postId = String(room.postId);
-      const dbCount = dbCounts.get(postId)?.size ?? 0;
-      const count = Math.max(dbCount, room.participants.length);
-      map.set(postId, `${count}/${room.maxPlayers}`);
+    for (const post of posts) {
+      if (post.id === undefined) continue;
+      const postId = String(post.id);
+      const dbCount = dbUsers.get(postId)?.size ?? 0;
+      const storeRoom = socialStore.rooms[`room_post_${postId}`];
+      const storeCount = storeRoom?.participants.length ?? 0;
+      map.set(postId, Math.max(dbCount, storeCount));
     }
 
-    for (const [postId, usersSet] of dbCounts.entries()) {
+    for (const [postId, usersSet] of dbUsers.entries()) {
       if (!map.has(postId)) {
-        map.set(postId, `${usersSet.size}/5`);
+        map.set(postId, usersSet.size);
       }
     }
 
     return map;
-  }, [dbParticipants, socialStore.rooms]);
+  }, [dbParticipants, posts, socialStore.rooms]);
 
   const activeJoinedRoomId = useMemo(() => {
     if (!sessionUserId) return null;
@@ -744,7 +759,6 @@ export default function HomePage() {
     ? `inset 0 0 ${ledIntensity}px ${ledColor}, inset 0 0 ${ledIntensity * 2}px ${ledColor}55`
     : "none";
 
-  // TAM EKRAN SOHBET ODASI GÖRÜNÜMÜ (Katıl / Odada butonuna basınca açılır)
   if (activeRoom) {
     const roomParticipantCount = dbParticipants.filter(
       (r) => r.room_id === activeRoom.roomId
@@ -753,9 +767,11 @@ export default function HomePage() {
     const ownerNick = ownerPost?.nickname || ownerPost?.author || "";
     const ownerId = ownerPost?.userId ?? ownerPost?.user_id ?? null;
     const isRoomOwner = Boolean(sessionUserId && ownerId && ownerId === sessionUserId);
-    const slotLabel =
-      roomSlotsByPostId.get(activeRoom.postId) ||
-      `${Math.max(1, roomParticipantCount)}/5`;
+    const activeCount = Math.max(
+      roomParticipantCount,
+      roomActiveCountByPostId.get(activeRoom.postId) ?? 0
+    );
+    const slotLabel = `${activeCount}/${activeRoom.maxPlayers}`;
 
     return (
       <div
@@ -939,7 +955,6 @@ export default function HomePage() {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* ÜST BAR */}
           <header className="sticky top-0 z-40 h-[68px] w-full border-b border-white/[0.06] bg-[#0e1320]/90 backdrop-blur-md">
             <div className="flex h-full w-full items-center justify-between gap-4 px-6">
               <div className="flex items-center gap-3">
@@ -1009,6 +1024,7 @@ export default function HomePage() {
                             targetPost?.note ||
                             targetPost?.description ||
                             "Aktif Sohbet Odası",
+                          maxPlayers: targetPost ? parseMaxPlayers(targetPost) : 5,
                         });
                       }}
                       className="ml-0.5 flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25"
@@ -1126,7 +1142,6 @@ export default function HomePage() {
             </main>
           ) : (
             <main className="grid min-w-0 flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
-              {/* ORTA ALAN */}
               <section className="space-y-5 lg:col-span-8">
                 <div className="relative">
                   <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
@@ -1210,7 +1225,9 @@ export default function HomePage() {
                         const timeInfo = formatRelativeTime(post.created_at || post.createdAt);
                         const isJoined = joinedPostIds.has(postKeyStr);
                         const isDeleting = deletingPostId === postKeyStr;
-                        const slotsText = roomSlotsByPostId.get(postKeyStr) || post.slots || "1/5";
+                        const maxPlayersForPost = parseMaxPlayers(post);
+                        const activeCountForPost = roomActiveCountByPostId.get(postKeyStr) ?? 0;
+                        const isFull = !isJoined && activeCountForPost >= maxPlayersForPost;
                         const headline = post.title || post.note || post.description || post.content || "Oyun arkadaşı aranıyor";
                         const playerName = post.nickname || post.author || "Anonim Oyuncu";
 
@@ -1252,7 +1269,7 @@ export default function HomePage() {
                                   <span className="font-medium text-slate-300">{playerName}</span>
                                 </div>
 
-                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                                   {badges.map((tag) => (
                                     <span
                                       key={tag}
@@ -1261,6 +1278,9 @@ export default function HomePage() {
                                       {tag}
                                     </span>
                                   ))}
+                                  <span className="rounded-md border border-[#6d4aff]/30 bg-[#6d4aff]/15 px-2 py-0.5 text-[11px] font-semibold text-[#c4b5fd]">
+                                    👥 {activeCountForPost}/{maxPlayersForPost}
+                                  </span>
                                 </div>
                               </div>
                             </div>
@@ -1278,11 +1298,6 @@ export default function HomePage() {
                               </span>
 
                               <div className="flex items-center gap-2">
-                                {slotsText && (
-                                  <span className="text-xs font-semibold text-slate-300">
-                                    👥 {slotsText}
-                                  </span>
-                                )}
                                 {canDelete && post.id !== undefined && (
                                   <button
                                     type="button"
@@ -1295,6 +1310,7 @@ export default function HomePage() {
                                 )}
                                 <button
                                   type="button"
+                                  disabled={isFull}
                                   onClick={async () => {
                                     if (!sessionUserId) {
                                       setIsAuthModalOpen(true);
@@ -1310,6 +1326,7 @@ export default function HomePage() {
                                         gameSlug: mapGameToSlug(post.game),
                                         gameName: post.game || "Oyun",
                                         title: headline,
+                                        maxPlayers: maxPlayersForPost,
                                       });
                                       return;
                                     }
@@ -1335,13 +1352,13 @@ export default function HomePage() {
                                       gameSlug: mapGameToSlug(post.game),
                                       title: headline,
                                     });
-                                    void supabase
+                                    await supabase
                                       .from("room_participants")
                                       .upsert(
                                         { room_id: roomId, user_id: sessionUserId },
                                         { onConflict: "room_id,user_id" }
-                                      )
-                                      .then(() => loadRoomParticipants());
+                                      );
+                                    await loadRoomParticipants();
 
                                     setActiveRoom({
                                       roomId,
@@ -1349,17 +1366,20 @@ export default function HomePage() {
                                       gameSlug: mapGameToSlug(post.game),
                                       gameName: post.game || "Oyun",
                                       title: headline,
+                                      maxPlayers: maxPlayersForPost,
                                     });
                                   }}
                                   className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white transition ${
                                     isJoined
                                       ? "bg-emerald-600 hover:bg-emerald-500"
-                                      : activeJoinedRoomId
-                                        ? "bg-zinc-700 hover:bg-zinc-600"
-                                        : "bg-[#6d4aff] hover:bg-[#7d5eff]"
+                                      : isFull
+                                        ? "cursor-not-allowed bg-zinc-800 text-zinc-400"
+                                        : activeJoinedRoomId
+                                          ? "bg-zinc-700 hover:bg-zinc-600"
+                                          : "bg-[#6d4aff] hover:bg-[#7d5eff]"
                                   }`}
                                 >
-                                  {isJoined ? "Odada" : "Katıl"}
+                                  {isJoined ? "Odada" : isFull ? "Dolu" : "Katıl"}
                                 </button>
                               </div>
                             </div>
@@ -1371,7 +1391,6 @@ export default function HomePage() {
                 </div>
               </section>
 
-              {/* SAĞ SÜTUN */}
               <aside className="space-y-4 lg:col-span-4">
                 {ANNOUNCEMENTS.length > 0 && (
                   <div className="space-y-3 rounded-xl border border-white/[0.07] bg-[#111724] p-4">
@@ -1468,7 +1487,6 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* İLAN AÇ MODALI */}
       {isPostModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
@@ -1517,6 +1535,31 @@ export default function HomePage() {
                   placeholder="Rank (ör: Dia 2)"
                   className="rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-300">
+                  Oda Kişi Sınırı
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {MAX_PLAYER_OPTIONS.map((count) => {
+                    const active = maxPlayers === count;
+                    return (
+                      <button
+                        key={count}
+                        type="button"
+                        onClick={() => setMaxPlayers(count)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          active
+                            ? "bg-[#6d4aff] text-white ring-1 ring-[#a78bfa]"
+                            : "border border-white/10 bg-[#0c101a] text-slate-300 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        {count} Kişi
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <input
@@ -1595,7 +1638,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* KAYIT OL / HESAP DEĞİŞTİR MODALI */}
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
