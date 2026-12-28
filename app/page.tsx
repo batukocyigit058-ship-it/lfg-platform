@@ -158,6 +158,7 @@ export default function HomePage() {
   const [roomLoading, setRoomLoading] = useState(false);
   const [roomSending, setRoomSending] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [roomNotice, setRoomNotice] = useState<string | null>(null);
   const roomBottomRef = useRef<HTMLDivElement | null>(null);
 
   // Gerçek Supabase oturumu (mock kullanıcı fallback kapalı)
@@ -261,6 +262,7 @@ export default function HomePage() {
     const loadMessages = async () => {
       setRoomLoading(true);
       setRoomError(null);
+      setRoomNotice(null);
       const { data, error } = await supabase
         .from("room_messages")
         .select("id, room_id, user_id, author_name, content, created_at")
@@ -501,6 +503,21 @@ export default function HomePage() {
 
     setRoomSending(true);
     setRoomError(null);
+
+    const lower = text.toLowerCase();
+    const hasLink = /(https?:\/\/|www\.|discord\.gg|t\.me\/|bit\.ly\/)/i.test(text);
+    const hasPhone = /(\+?\d[\d\s\-()]{8,}\d)/.test(text);
+    const hasTc = /\b[1-9]\d{10}\b/.test(text);
+    const hasProfanity = /(aq|amk|oç|orospu|piç|sikerim|siktir)/i.test(lower);
+
+    if (hasLink || hasPhone || hasTc || hasProfanity) {
+      setRoomError(
+        "Mesaj moderasyon kuralına takıldı (link, telefon, T.C. veya uygunsuz ifade yasak)."
+      );
+      setRoomSending(false);
+      return;
+    }
+
     const authorName = currentUser?.handle
       ? `@${currentUser.handle}`
       : currentUser?.displayName || "Oyuncu";
@@ -731,6 +748,13 @@ export default function HomePage() {
     const roomParticipantCount = dbParticipants.filter(
       (r) => r.room_id === activeRoom.roomId
     ).length;
+    const ownerPost = posts.find((p) => String(p.id) === activeRoom.postId);
+    const ownerNick = ownerPost?.nickname || ownerPost?.author || "";
+    const ownerId = ownerPost?.userId ?? ownerPost?.user_id ?? null;
+    const isRoomOwner = Boolean(sessionUserId && ownerId && ownerId === sessionUserId);
+    const slotLabel =
+      roomSlotsByPostId.get(activeRoom.postId) ||
+      `${Math.max(1, roomParticipantCount)}/5`;
 
     return (
       <div
@@ -758,25 +782,52 @@ export default function HomePage() {
               ← İlanlara Dön
             </button>
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold text-white sm:text-base">
-                {activeRoom.title}
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-sm font-bold text-white sm:text-base">
+                  {activeRoom.title}
+                </h1>
+                {isRoomOwner && (
+                  <span className="shrink-0 rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                    👑 Kurucu
+                  </span>
+                )}
+              </div>
               <p className="truncate text-[11px] text-slate-400">
-                {activeRoom.gameName} • {Math.max(1, roomParticipantCount)}/5 Oyuncu Odada
+                {activeRoom.gameName} • {slotLabel} Oyuncu Odada
+                {ownerNick ? ` • Nick: ${ownerNick}` : ""}
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleLeaveActiveRoom()}
-            className="shrink-0 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
-          >
-            Odadan Ayrıl
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {ownerNick && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(ownerNick);
+                  setRoomNotice(`Oyun içi nick kopyalandı: ${ownerNick}`);
+                }}
+                className="shrink-0 rounded-xl border border-[#6d4aff]/35 bg-[#6d4aff]/15 px-3 py-1.5 text-xs font-semibold text-[#c4b5fd] transition hover:bg-[#6d4aff]/25"
+              >
+                Nick Kopyala
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleLeaveActiveRoom()}
+              className="shrink-0 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+            >
+              Odadan Ayrıl
+            </button>
+          </div>
         </header>
 
         <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-3 overflow-y-auto px-4 py-5 sm:px-6">
+          {roomNotice && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">
+              {roomNotice}
+            </div>
+          )}
           {roomError && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
               {roomError}
@@ -941,6 +992,30 @@ export default function HomePage() {
                   >
                     Profil
                   </button>
+                  {activeJoinedRoomId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetPostId = activeJoinedRoomId.replace("room_post_", "");
+                        const targetPost = posts.find((p) => String(p.id) === targetPostId);
+                        setActiveRoom({
+                          roomId: activeJoinedRoomId,
+                          postId: targetPostId,
+                          gameSlug: mapGameToSlug(targetPost?.game),
+                          gameName: targetPost?.game || "Oyun",
+                          title:
+                            targetPost?.title ||
+                            targetPost?.note ||
+                            targetPost?.description ||
+                            "Aktif Sohbet Odası",
+                        });
+                      }}
+                      className="ml-0.5 flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25"
+                    >
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                      Odam
+                    </button>
+                  )}
                 </div>
 
                 {activeSection === "ilanlar" && selectedGame !== "Tümü" && (
@@ -1219,7 +1294,7 @@ export default function HomePage() {
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  onClick={async () => {
                                     if (!sessionUserId) {
                                       setIsAuthModalOpen(true);
                                       return;
@@ -1239,10 +1314,17 @@ export default function HomePage() {
                                     }
 
                                     if (activeJoinedRoomId && activeJoinedRoomId !== roomId) {
-                                      setListError(
-                                        "Zaten aktif bir odadasın. Başka bir odaya katılmak için önce mevcut odadan çık."
+                                      const switchRoom = window.confirm(
+                                        "Zaten aktif bir odadasın. Mevcut odadan çıkıp bu odaya geçilsin mi?"
                                       );
-                                      return;
+                                      if (!switchRoom) return;
+
+                                      dispatchSocial({ type: "LEAVE_ROOM", roomId: activeJoinedRoomId });
+                                      await supabase
+                                        .from("room_participants")
+                                        .delete()
+                                        .eq("room_id", activeJoinedRoomId)
+                                        .eq("user_id", sessionUserId);
                                     }
 
                                     dispatchSocial({
