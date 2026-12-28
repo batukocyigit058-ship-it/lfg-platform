@@ -36,7 +36,7 @@ interface DbRoomMessageRow {
 interface DbProfileRow {
   id: string;
   display_name?: string | null;
-  username?: string | null;
+  handle?: string | null;
 }
 
 const STATUS_DOT: Record<UserProfile["status"], string> = {
@@ -112,14 +112,14 @@ export function RoomChatPanel({
     void (async () => {
       const { data, error: fetchError } = await supabase
         .from("profiles")
-        .select("id, display_name, username")
+        .select("id, display_name, handle")
         .in("id", idsToFetch);
 
       if (cancelled || fetchError || !Array.isArray(data)) return;
 
       const nextNames: Record<string, string> = {};
       for (const row of data as DbProfileRow[]) {
-        const label = row.display_name?.trim() || row.username?.trim();
+        const label = row.display_name?.trim() || row.handle?.trim();
         if (row.id && label) {
           nextNames[row.id] = label;
         }
