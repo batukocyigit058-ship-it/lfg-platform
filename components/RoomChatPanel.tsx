@@ -33,6 +33,12 @@ interface DbRoomMessageRow {
   created_at: string;
 }
 
+interface DbProfileRow {
+  id: string;
+  display_name?: string | null;
+  username?: string | null;
+}
+
 const STATUS_DOT: Record<UserProfile["status"], string> = {
   online: "bg-emerald-400",
   "in-room": "bg-sky-400",
@@ -50,6 +56,10 @@ function mapRowToMessage(row: DbRoomMessageRow): RoomMessage {
   };
 }
 
+function formatFallbackName(userId: string): string {
+  return `Oyuncu #${userId.slice(0, 4)}`;
+}
+
 export function RoomChatPanel({
   room,
   currentUserId,
@@ -65,10 +75,65 @@ export function RoomChatPanel({
   const [rtStatus, setRtStatus] = useState<"connecting" | "live" | "error">(
     "connecting"
   );
+  const [profileNames, setProfileNames] = useState<Record<string, string>>({});
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const requestedIdsRef = useRef<Set<string>>(new Set());
 
   const roomId = room?.id ?? null;
+
+  useEffect(() => {
+    const missingIds = new Set<string>();
+
+    for (const msg of liveMessages) {
+      if (!users[msg.senderId]?.displayName && !profileNames[msg.senderId]) {
+        if (!requestedIdsRef.current.has(msg.senderId)) {
+          missingIds.add(msg.senderId);
+        }
+      }
+    }
+
+    if (room) {
+      for (const p of room.participants) {
+        if (!users[p.userId]?.displayName && !profileNames[p.userId]) {
+          if (!requestedIdsRef.current.has(p.userId)) {
+            missingIds.add(p.userId);
+          }
+        }
+      }
+    }
+
+    if (missingIds.size === 0) return;
+
+    const idsToFetch = Array.from(missingIds);
+    idsToFetch.forEach((id) => requestedIdsRef.current.add(id));
+
+    let cancelled = false;
+    void (async () => {
+      const { data, error: fetchError } = await supabase
+        .from("profiles")
+        .select("id, display_name, username")
+        .in("id", idsToFetch);
+
+      if (cancelled || fetchError || !Array.isArray(data)) return;
+
+      const nextNames: Record<string, string> = {};
+      for (const row of data as DbProfileRow[]) {
+        const label = row.display_name?.trim() || row.username?.trim();
+        if (row.id && label) {
+          nextNames[row.id] = label;
+        }
+      }
+
+      if (Object.keys(nextNames).length > 0) {
+        setProfileNames((prev) => ({ ...prev, ...nextNames }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [liveMessages, profileNames, room, users]);
 
   useEffect(() => {
     if (!roomId) {
@@ -216,6 +281,14 @@ export function RoomChatPanel({
     (p) => p.userId === currentUserId
   );
 
+  function resolveUserName(userId: string): string {
+    return (
+      users[userId]?.displayName?.trim() ||
+      profileNames[userId]?.trim() ||
+      formatFallbackName(userId)
+    );
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (sending) return;
@@ -324,16 +397,14 @@ export function RoomChatPanel({
       <div className="flex flex-wrap gap-1.5">
         {activeRoom.participants.map((p) => {
           const user = users[p.userId];
-          if (!user) return null;
+          const status = user?.status ?? "online";
           return (
             <span
               key={p.userId}
               className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs"
             >
-              <span
-                className={`h-2 w-2 rounded-full ${STATUS_DOT[user.status]}`}
-              />
-              <span>{user.displayName}</span>
+              <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} />
+              <span>{resolveUserName(p.userId)}</span>
               {p.role === "host" && (
                 <span className="text-[10px] text-amber-400">Kurucu</span>
               )}
@@ -352,7 +423,6 @@ export function RoomChatPanel({
           </p>
         ) : (
           liveMessages.map((msg) => {
-            const sender = users[msg.senderId];
             const isMine = msg.senderId === currentUserId;
             return (
               <div
@@ -365,7 +435,7 @@ export function RoomChatPanel({
               >
                 <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] text-zinc-400">
                   <span className="font-medium text-zinc-300">
-                    {sender?.displayName ?? msg.senderId}
+                    {resolveUserName(msg.senderId)}
                   </span>
                   <span>
                     {new Date(msg.createdAt).toLocaleTimeString("tr-TR", {
