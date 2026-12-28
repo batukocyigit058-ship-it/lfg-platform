@@ -53,6 +53,11 @@ type SessionUserSummary = {
   displayName: string;
 };
 
+type RoomParticipantRow = {
+  room_id: string;
+  user_id: string;
+};
+
 const GAMES: GameItem[] = [
   { id: "Tümü", name: "Tüm Oyunlar", tag: "Hepsi", badge: "ALL", accent: "#71717a" },
   { id: "League of Legends", name: "League of Legends", tag: "MOBA", badge: "LOL", accent: "#c89b3c", logo: "/games/lol.png", slug: "lol" },
@@ -127,6 +132,7 @@ export default function HomePage() {
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
+  const [dbParticipants, setDbParticipants] = useState<RoomParticipantRow[]>([]);
 
   // Gerçek Supabase oturumu (mock kullanıcı fallback kapalı)
   const [authUser, setAuthUser] = useState<SessionUserSummary | null>(null);
@@ -188,9 +194,36 @@ export default function HomePage() {
     setIsAuthModalOpen(false);
   }, []);
 
+  const loadRoomParticipants = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("room_participants")
+      .select("room_id, user_id");
+    if (error || !Array.isArray(data)) return;
+    setDbParticipants(data as RoomParticipantRow[]);
+  }, []);
+
   useEffect(() => {
     setSocialHydrated(true);
   }, []);
+
+  useEffect(() => {
+    void loadRoomParticipants();
+
+    const channel = supabase
+      .channel("room_participants_live")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "room_participants" },
+        () => {
+          void loadRoomParticipants();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [loadRoomParticipants]);
 
   useEffect(() => {
     let active = true;
@@ -363,6 +396,10 @@ export default function HomePage() {
         }
         setPosts((prev) => prev.filter((item) => String(item.id) !== key));
         dispatchSocial({ type: "LEAVE_ROOM", roomId: `room_post_${key}` });
+        void supabase
+          .from("room_participants")
+          .delete()
+          .eq("room_id", `room_post_${key}`);
         setDeleteSuccess("İlan silindi.");
       } catch {
         setListError("Silme isteği sırasında sunucuya ulaşılamadı.");
@@ -483,26 +520,52 @@ export default function HomePage() {
 
   const roomSlotsByPostId = useMemo(() => {
     const map = new Map<string, string>();
+    const dbCounts = new Map<string, Set<string>>();
+
+    for (const row of dbParticipants) {
+      if (!row.room_id.startsWith("room_post_")) continue;
+      const postId = row.room_id.replace("room_post_", "");
+      const set = dbCounts.get(postId) ?? new Set<string>();
+      set.add(row.user_id);
+      dbCounts.set(postId, set);
+    }
+
     for (const room of Object.values(socialStore.rooms)) {
-      if (room.postId) {
-        map.set(String(room.postId), `${room.participants.length}/${room.maxPlayers}`);
+      if (!room.postId) continue;
+      const postId = String(room.postId);
+      const dbCount = dbCounts.get(postId)?.size ?? 0;
+      const count = Math.max(dbCount, room.participants.length);
+      map.set(postId, `${count}/${room.maxPlayers}`);
+    }
+
+    for (const [postId, usersSet] of dbCounts.entries()) {
+      if (!map.has(postId)) {
+        map.set(postId, `${usersSet.size}/5`);
       }
     }
+
     return map;
-  }, [socialStore.rooms]);
+  }, [dbParticipants, socialStore.rooms]);
 
   const activeJoinedRoomId = useMemo(() => {
     if (!sessionUserId) return null;
+    const dbRow = dbParticipants.find((r) => r.user_id === sessionUserId);
+    if (dbRow) return dbRow.room_id;
     for (const room of Object.values(socialStore.rooms)) {
       const inRoom = room.participants.some((p) => p.userId === sessionUserId);
       if (inRoom) return room.id;
     }
     return null;
-  }, [socialStore.rooms, sessionUserId]);
+  }, [dbParticipants, socialStore.rooms, sessionUserId]);
 
   const joinedPostIds = useMemo(() => {
     const set = new Set<string>();
     if (!sessionUserId) return set;
+    for (const row of dbParticipants) {
+      if (row.user_id === sessionUserId && row.room_id.startsWith("room_post_")) {
+        set.add(row.room_id.replace("room_post_", ""));
+      }
+    }
     for (const room of Object.values(socialStore.rooms)) {
       const inRoom = room.participants.some((p) => p.userId === sessionUserId);
       if (inRoom && room.postId) {
@@ -510,7 +573,7 @@ export default function HomePage() {
       }
     }
     return set;
-  }, [socialStore.rooms, sessionUserId]);
+  }, [dbParticipants, socialStore.rooms, sessionUserId]);
 
   const selectedSocialGame: GameSlug | "all" =
     selectedGame === "Tümü" || selectedGame === "Diğer / Sohbet"
@@ -629,26 +692,6 @@ export default function HomePage() {
               </div>
 
               <div className="flex items-center gap-3">
-                {activeSection === "sosyal" ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearSocialSnapshot();
-                      dispatchSocial({ type: "RESET_SOCIAL_STORE" });
-                    }}
-                    className="rounded-xl border border-white/10 bg-[#151c2c] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-white/20 hover:text-white"
-                  >
-                    Sosyal Sıfırla
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={fetchPosts}
-                    className="rounded-xl border border-white/10 bg-[#151c2c] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-white/20 hover:text-white"
-                  >
-                    Yenile
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => setIsAuthModalOpen(true)}
@@ -723,9 +766,17 @@ export default function HomePage() {
                 onToggleRoomReady={(roomId) =>
                   dispatchSocial({ type: "TOGGLE_ROOM_READY", roomId })
                 }
-                onLeaveRoom={(roomId) =>
-                  dispatchSocial({ type: "LEAVE_ROOM", roomId })
-                }
+                onLeaveRoom={(roomId) => {
+                  dispatchSocial({ type: "LEAVE_ROOM", roomId });
+                  if (sessionUserId) {
+                    void supabase
+                      .from("room_participants")
+                      .delete()
+                      .eq("room_id", roomId)
+                      .eq("user_id", sessionUserId)
+                      .then(() => loadRoomParticipants());
+                  }
+                }}
                 onReportContent={(payload) =>
                   dispatchSocial({ type: "REPORT_CONTENT", ...payload })
                 }
@@ -914,6 +965,12 @@ export default function HomePage() {
                                     setListError(null);
                                     if (isJoined) {
                                       dispatchSocial({ type: "LEAVE_ROOM", roomId });
+                                      void supabase
+                                        .from("room_participants")
+                                        .delete()
+                                        .eq("room_id", roomId)
+                                        .eq("user_id", sessionUserId)
+                                        .then(() => loadRoomParticipants());
                                     } else {
                                       if (activeJoinedRoomId && activeJoinedRoomId !== roomId) {
                                         setListError(
@@ -930,6 +987,13 @@ export default function HomePage() {
                                         gameSlug: mapGameToSlug(post.game),
                                         title: headline,
                                       });
+                                      void supabase
+                                        .from("room_participants")
+                                        .upsert(
+                                          { room_id: roomId, user_id: sessionUserId },
+                                          { onConflict: "room_id,user_id" }
+                                        )
+                                        .then(() => loadRoomParticipants());
                                       setActiveSection("sosyal");
                                       setSocialTab("kesfet");
                                     }
