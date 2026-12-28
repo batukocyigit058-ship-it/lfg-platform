@@ -126,6 +126,7 @@ export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
 
   // Gerçek Supabase oturumu (mock kullanıcı fallback kapalı)
   const [authUser, setAuthUser] = useState<SessionUserSummary | null>(null);
@@ -340,8 +341,14 @@ export default function HomePage() {
         return;
       }
 
+      const confirmed = window.confirm(
+        "Bu ilanı kalıcı olarak silmek istediğine emin misin?"
+      );
+      if (!confirmed) return;
+
       setDeletingPostId(key);
       setListError(null);
+      setDeleteSuccess(null);
       try {
         const res = await fetch(`/api/posts?id=${encodeURIComponent(key)}`, {
           method: "DELETE",
@@ -356,6 +363,7 @@ export default function HomePage() {
         }
         setPosts((prev) => prev.filter((item) => String(item.id) !== key));
         dispatchSocial({ type: "LEAVE_ROOM", roomId: `room_post_${key}` });
+        setDeleteSuccess("İlan silindi.");
       } catch {
         setListError("Silme isteği sırasında sunucuya ulaşılamadı.");
       } finally {
@@ -744,6 +752,12 @@ export default function HomePage() {
                 {listError && (
                   <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
                     {listError}
+                  </div>
+                )}
+
+                {deleteSuccess && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+                    {deleteSuccess}
                   </div>
                 )}
 

@@ -124,7 +124,13 @@ export async function GET(req: Request) {
   }
 
   const posts = (data ?? []).map((row) => mapRowToPost(row as DbPostRow));
-  return NextResponse.json({ ok: true, posts }, { status: 200 });
+  return NextResponse.json(
+    { ok: true, posts },
+    {
+      status: 200,
+      headers: { "Cache-Control": "no-store" },
+    }
+  );
 }
 
 export async function POST(req: Request) {
@@ -146,7 +152,7 @@ export async function POST(req: Request) {
   const title = cleanString(body.title);
   const description = cleanString(body.description);
   const note = cleanString(body.note ?? body.description ?? body.content);
-  const acceptedRules = body.acceptedRules === undefined ? true : Boolean(body.acceptedRules);
+  const acceptedRules = body.acceptedRules === true;
 
   if (nickname.length < 2 || note.length < 5) {
     return NextResponse.json(
@@ -225,14 +231,22 @@ export async function DELETE(req: Request) {
   }
 
   const authedClient = createAuthedClient(auth.token) ?? supabase;
-  const { error: deleteError } = await authedClient
+  const { data: deletedRows, error: deleteError } = await authedClient
     .from("posts")
     .delete()
     .eq("id", id)
-    .eq("user_id", auth.user.id);
+    .eq("user_id", auth.user.id)
+    .select("id");
 
   if (deleteError) {
     return NextResponse.json({ error: deleteError.message }, { status: 500 });
+  }
+
+  if (!deletedRows || deletedRows.length === 0) {
+    return NextResponse.json(
+      { error: "Silme yetkisi reddedildi veya ilan zaten silinmiş." },
+      { status: 403 }
+    );
   }
 
   return NextResponse.json({ ok: true, deletedId: id }, { status: 200 });
