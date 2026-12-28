@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GAME_LABELS } from "@/lib/mockSocial";
 import { guardSocialText } from "@/lib/socialHelpers";
 import { supabase } from "@/lib/supabaseClient";
@@ -62,76 +62,145 @@ export function RoomChatPanel({
   const [error, setError] = useState<string | null>(null);
   const [liveMessages, setLiveMessages] = useState<RoomMessage[]>([]);
   const [sending, setSending] = useState(false);
+  const [rtStatus, setRtStatus] = useState<"connecting" | "live" | "error">(
+    "connecting"
+  );
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const roomId = room?.id ?? null;
 
   useEffect(() => {
     if (!roomId) {
       setLiveMessages([]);
+      setRtStatus("connecting");
       return;
     }
 
     let cancelled = false;
-    setLiveMessages((room?.messages ?? []) as RoomMessage[]);
+    setLiveMessages([]);
+    setRtStatus("connecting");
 
     async function loadMessages(activeRoomId: string) {
       const { data, error: fetchError } = await supabase
         .from("room_messages")
         .select("id, room_id, game_slug, sender_id, body, is_removed, created_at")
         .eq("room_id", activeRoomId)
-        .eq("is_removed", false)
+        .or("is_removed.is.null,is_removed.eq.false")
         .order("created_at", { ascending: true })
         .limit(100);
 
-      if (cancelled || fetchError || !Array.isArray(data)) return;
-
-      setLiveMessages(
-        data.map((row) => mapRowToMessage(row as DbRoomMessageRow))
-      );
+      if (cancelled) return;
+      if (fetchError) {
+        setError(`Mesajlar yüklenemedi: ${fetchError.message}`);
+        return;
+      }
+      if (Array.isArray(data)) {
+        setLiveMessages(
+          data.map((row) => mapRowToMessage(row as DbRoomMessageRow))
+        );
+      }
     }
 
     void loadMessages(roomId);
 
-    const channel = supabase
-      .channel(`room_messages:${roomId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "room_messages",
-          filter: `room_id=eq.${roomId}`,
-        },
-        (payload) => {
-          const row = payload.new as DbRoomMessageRow | undefined;
-          if (!row || row.is_removed) return;
-          const mapped = mapRowToMessage(row);
-          setLiveMessages((prev) =>
-            prev.some((m) => m.id === mapped.id) ? prev : [...prev, mapped]
-          );
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "DELETE",
-          schema: "public",
-          table: "room_messages",
-          filter: `room_id=eq.${roomId}`,
-        },
-        (payload) => {
-          const oldRow = payload.old as { id?: string } | undefined;
-          if (!oldRow?.id) return;
-          setLiveMessages((prev) => prev.filter((m) => m.id !== oldRow.id));
-        }
-      )
-      .subscribe();
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+    let retryCount = 0;
+
+    const attachChannel = () => {
+      if (cancelled) return;
+
+      if (activeChannel) {
+        void supabase.removeChannel(activeChannel);
+      }
+
+      const channelName = `room_messages:${roomId}:${retryCount}`;
+      activeChannel = supabase
+        .channel(channelName)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "room_messages",
+            filter: `room_id=eq.${roomId}`,
+          },
+          (payload) => {
+            const row = payload.new as DbRoomMessageRow | undefined;
+            if (!row || row.is_removed) return;
+            const mapped = mapRowToMessage(row);
+            setLiveMessages((prev) =>
+              prev.some((m) => m.id === mapped.id) ? prev : [...prev, mapped]
+            );
+          }
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "UPDATE",
+            schema: "public",
+            table: "room_messages",
+            filter: `room_id=eq.${roomId}`,
+          },
+          (payload) => {
+            const row = payload.new as DbRoomMessageRow | undefined;
+            if (!row?.id) return;
+            if (row.is_removed) {
+              setLiveMessages((prev) => prev.filter((m) => m.id !== row.id));
+              return;
+            }
+            const mapped = mapRowToMessage(row);
+            setLiveMessages((prev) =>
+              prev.map((m) => (m.id === mapped.id ? mapped : m))
+            );
+          }
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "DELETE",
+            schema: "public",
+            table: "room_messages",
+            filter: `room_id=eq.${roomId}`,
+          },
+          (payload) => {
+            const oldRow = payload.old as { id?: string } | undefined;
+            if (!oldRow?.id) return;
+            setLiveMessages((prev) => prev.filter((m) => m.id !== oldRow.id));
+          }
+        )
+        .subscribe((status) => {
+          if (cancelled) return;
+          if (status === "SUBSCRIBED") {
+            retryCount = 0;
+            setRtStatus("live");
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            setRtStatus("error");
+            const delay = Math.min(1000 * 2 ** retryCount, 8000);
+            retryCount += 1;
+            if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = setTimeout(attachChannel, delay);
+          }
+        });
+    };
+
+    attachChannel();
 
     return () => {
       cancelled = true;
-      void supabase.removeChannel(channel);
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      if (activeChannel) {
+        void supabase.removeChannel(activeChannel);
+      }
     };
   }, [roomId]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [liveMessages.length]);
 
   if (!room) {
     return (
@@ -195,6 +264,7 @@ export function RoomChatPanel({
       setLiveMessages((prev) =>
         prev.some((m) => m.id === mapped.id) ? prev : [...prev, mapped]
       );
+      onSendMessage(activeRoom.id, cleanBody);
     }
 
     setDraft("");
@@ -204,10 +274,27 @@ export function RoomChatPanel({
     <section className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-4 text-zinc-100">
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-zinc-800/80 pb-3">
         <div>
-          <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-            {GAME_LABELS[activeRoom.gameSlug]} • {activeRoom.participants.length}/
-            {activeRoom.maxPlayers} Kişi
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              {GAME_LABELS[activeRoom.gameSlug]} • {activeRoom.participants.length}/
+              {activeRoom.maxPlayers} Kişi
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                rtStatus === "live"
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : rtStatus === "error"
+                    ? "bg-red-500/15 text-red-300"
+                    : "bg-amber-500/15 text-amber-300"
+              }`}
+            >
+              {rtStatus === "live"
+                ? "Canlı"
+                : rtStatus === "error"
+                  ? "Bağlantı koptu"
+                  : "Bağlanıyor"}
+            </span>
+          </div>
           <h3 className="text-sm font-semibold text-white">{activeRoom.title}</h3>
         </div>
         <div className="flex items-center gap-2">
@@ -292,6 +379,7 @@ export function RoomChatPanel({
             );
           })
         )}
+        <div ref={messagesEndRef} />
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-1.5">
