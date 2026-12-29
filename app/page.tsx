@@ -14,6 +14,7 @@ import {
   saveSocialSnapshot,
 } from "@/lib/socialPersistence";
 import {
+  fetchFollowerCount,
   fetchFollowingUserIds,
   isFollowingUser,
   syncFollowToSupabase,
@@ -205,6 +206,7 @@ export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [userSearchQuery, setUserSearchQuery] = useState("");
   const [followNotice, setFollowNotice] = useState<string | null>(null);
+  const [followerCount, setFollowerCount] = useState<number>(0);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
@@ -299,6 +301,20 @@ export default function HomePage() {
     }
   }, []);
 
+  const refreshFollowStats = useCallback(async (userId: string) => {
+    if (!userId) return;
+    const [count, followingIds] = await Promise.all([
+      fetchFollowerCount(userId),
+      fetchFollowingUserIds(userId),
+    ]);
+    setFollowerCount(count);
+    for (const targetId of followingIds) {
+      if (!socialStore.followingIds.includes(targetId)) {
+        dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId: targetId });
+      }
+    }
+  }, [socialStore.followingIds]);
+
   const openUserProfile = useCallback(
     (targetUserId: string) => {
       if (!targetUserId) return;
@@ -332,9 +348,11 @@ export default function HomePage() {
 
       if (!res.ok && res.error) {
         setFollowNotice(`Yerel takip güncellendi (follows tablosu: ${res.error})`);
+      } else {
+        await refreshFollowStats(sessionUserId);
       }
     },
-    [sessionUserId, socialStore.followingIds]
+    [refreshFollowStats, sessionUserId, socialStore.followingIds]
   );
 
   const searchedUsers = useMemo(() => {
@@ -359,6 +377,7 @@ export default function HomePage() {
   const handleSignOut = useCallback(async () => {
     await signOutUser();
     setAuthUser(null);
+    setFollowerCount(0);
     setActiveRoom(null);
     setViewedUserId(null);
     setIsAvatarModalOpen(false);
@@ -583,25 +602,19 @@ export default function HomePage() {
       if (sessionUserId) {
         void loadRoomParticipants();
         void syncProfilesDirectory();
+        void refreshFollowStats(sessionUserId);
       }
     }, 5000);
     return () => window.clearInterval(interval);
-  }, [fetchPosts, loadRoomParticipants, sessionUserId, syncProfilesDirectory]);
+  }, [fetchPosts, loadRoomParticipants, refreshFollowStats, sessionUserId, syncProfilesDirectory]);
 
   useEffect(() => {
     if (!sessionUserId) return;
     void loadRoomParticipants();
     void syncProfilesDirectory();
-    void fetchFollowingUserIds(sessionUserId).then((ids) => {
-      if (ids.length === 0) return;
-      for (const targetId of ids) {
-        if (!socialStore.followingIds.includes(targetId)) {
-          dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId: targetId });
-        }
-      }
-    });
+    void refreshFollowStats(sessionUserId);
 
-    const channel = supabase
+    const participantsChannel = supabase
       .channel("room_participants_live")
       .on(
         "postgres_changes",
@@ -613,10 +626,22 @@ export default function HomePage() {
       )
       .subscribe();
 
+    const followsChannel = supabase
+      .channel("follows_live")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "follows" },
+        () => {
+          void refreshFollowStats(sessionUserId);
+        }
+      )
+      .subscribe();
+
     return () => {
-      void supabase.removeChannel(channel);
+      void supabase.removeChannel(participantsChannel);
+      void supabase.removeChannel(followsChannel);
     };
-  }, [fetchPosts, loadRoomParticipants, sessionUserId, syncProfilesDirectory]);
+  }, [fetchPosts, loadRoomParticipants, refreshFollowStats, sessionUserId, syncProfilesDirectory]);
 
   useEffect(() => {
     if (!liveRoomIdForChat) {
@@ -687,6 +712,7 @@ export default function HomePage() {
 
       if (!user) {
         setAuthUser(null);
+        setFollowerCount(0);
         clearSocialSnapshot();
         dispatchSocial({ type: "RESET_SOCIAL_STORE" });
         return;
@@ -729,6 +755,7 @@ export default function HomePage() {
       });
       dispatchSocial({ type: "SWITCH_USER", userId: user.id });
       void syncProfilesDirectory();
+      void refreshFollowStats(user.id);
     };
 
     supabase.auth.getSession().then(({ data }) => {
@@ -749,7 +776,7 @@ export default function HomePage() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [syncProfilesDirectory]);
+  }, [refreshFollowStats, syncProfilesDirectory]);
 
   useEffect(() => {
     if (!socialHydrated || !sessionUserId) return;
@@ -1671,6 +1698,7 @@ export default function HomePage() {
                   }}
                   selectedGame={selectedSocialGame}
                   currentUserAvatar={currentAvatarUrl}
+                  followerCount={followerCount}
                   viewedUserId={viewedUserId}
                   onClearViewedUser={() => setViewedUserId(null)}
                   onOpenEditProfile={() => {

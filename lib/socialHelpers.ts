@@ -108,7 +108,6 @@ export function isFollowingUser(
 
 /**
  * Supabase `follows` tablosundan kullanıcının takip ettiği ID'leri çeker.
- * Tablo veya RLS henüz hazır değilse hata fırlatmadan boş dizi döner.
  */
 export async function fetchFollowingUserIds(userId: string): Promise<string[]> {
   if (!userId) return [];
@@ -121,6 +120,36 @@ export async function fetchFollowingUserIds(userId: string): Promise<string[]> {
   return data
     .map((row) => (row as { following_id?: string }).following_id)
     .filter((id): id is string => Boolean(id));
+}
+
+/**
+ * Supabase `follows` tablosundan kullanıcıyı takip eden ID'leri çeker.
+ */
+export async function fetchFollowerUserIds(userId: string): Promise<string[]> {
+  if (!userId) return [];
+  const { data, error } = await supabase
+    .from("follows")
+    .select("follower_id")
+    .eq("following_id", userId);
+
+  if (error || !Array.isArray(data)) return [];
+  return data
+    .map((row) => (row as { follower_id?: string }).follower_id)
+    .filter((id): id is string => Boolean(id));
+}
+
+/**
+ * Supabase `follows` tablosundan kullanıcının gerçek takipçi sayısını döndürür.
+ */
+export async function fetchFollowerCount(userId: string): Promise<number> {
+  if (!userId) return 0;
+  const { count, error } = await supabase
+    .from("follows")
+    .select("*", { count: "exact", head: true })
+    .eq("following_id", userId);
+
+  if (error || typeof count !== "number") return 0;
+  return count;
 }
 
 /**

@@ -24,6 +24,7 @@ interface SocialHubSectionProps {
   onChangeTab: (tab: MainTab) => void;
   selectedGame: GameSlug | "all";
   currentUserAvatar?: string | null;
+  followerCount?: number;
   viewedUserId?: string | null;
   onClearViewedUser?: () => void;
   onOpenEditProfile?: () => void;
@@ -117,6 +118,7 @@ export function SocialHubSection({
   onChangeTab,
   selectedGame,
   currentUserAvatar,
+  followerCount,
   viewedUserId,
   onClearViewedUser,
   onOpenEditProfile,
@@ -210,6 +212,14 @@ export function SocialHubSection({
   const profileAvatar = isViewingOwnProfile
     ? effectiveMyAvatar
     : profileTarget?.avatarUrl || DEFAULT_AVATAR;
+
+  const displayedFollowerCount = useMemo(() => {
+    if (!profileTarget) return 0;
+    if (isViewingOwnProfile) {
+      return Math.max(followerCount ?? 0, store.followerIds.length);
+    }
+    return profileTarget.followersCount ?? 0;
+  }, [followerCount, isViewingOwnProfile, profileTarget, store.followerIds.length]);
 
   const [requestNotes, setRequestNotes] = useState<Record<string, string>>({});
   const [requestErrors, setRequestErrors] = useState<Record<string, string>>({});
@@ -1059,9 +1069,7 @@ export function SocialHubSection({
                           <strong className="text-white">{profileFeedPosts.length}</strong> Paylaşım
                         </span>
                         <span>
-                          <strong className="text-white">
-                            {isViewingOwnProfile ? store.followerIds.length : profileTarget.followersCount}
-                          </strong>{" "}
+                          <strong className="text-white">{displayedFollowerCount}</strong>{" "}
                           Takipçi
                         </span>
                         <span>
