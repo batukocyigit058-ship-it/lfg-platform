@@ -80,6 +80,7 @@ type RoomMessageRow = {
   created_at: string;
 };
 
+const ROOM_TTL_MS = 15 * 60 * 1000;
 const MAX_PLAYER_OPTIONS = [2, 3, 4, 5, 6, 8, 10] as const;
 
 const PRESET_AVATARS = [
@@ -90,6 +91,12 @@ const PRESET_AVATARS = [
   "/avatars/avatar-5.png",
   "/avatars/avatar-6.png",
 ];
+
+function isValidAvatarUrl(url?: string | null): boolean {
+  if (!url) return false;
+  if (PRESET_AVATARS.includes(url)) return true;
+  return /^https?:\/\//i.test(url) || url.startsWith("data:image/");
+}
 
 const GAMES: GameItem[] = [
   { id: "Tümü", name: "Tüm Oyunlar", tag: "Hepsi", badge: "ALL", accent: "#71717a" },
@@ -176,6 +183,15 @@ function formatClock(iso?: string): string {
   return d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
 }
 
+function formatTopNotificationText(type: string, actorHandle: string, preview?: string) {
+  if (type === "like") return `@${actorHandle} paylaşımını beğendi.`;
+  if (type === "comment") return `@${actorHandle} yorum yaptı${preview ? `: "${preview}"` : "."}`;
+  if (type === "follow") return preview || `@${actorHandle} takip etti.`;
+  if (type === "friend_request") return `@${actorHandle} arkadaşlık isteği gönderdi.`;
+  if (type === "friend_accept") return `@${actorHandle} arkadaşlık isteğini kabul etti.`;
+  return `@${actorHandle} etkileşimde bulundu.`;
+}
+
 export default function HomePage() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
@@ -196,6 +212,7 @@ export default function HomePage() {
   const [roomNotice, setRoomNotice] = useState<string | null>(null);
   const roomBottomRef = useRef<HTMLDivElement | null>(null);
   const socialChatBottomRef = useRef<HTMLDivElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
   const [authUser, setAuthUser] = useState<SessionUserSummary | null>(null);
   const sessionUserId = authUser?.id ?? null;
@@ -208,11 +225,14 @@ export default function HomePage() {
   const [activeSection, setActiveSection] = useState<"ilanlar" | "sosyal">("ilanlar");
   const [socialTab, setSocialTab] = useState<MainTab>("kesfet");
   const [socialHydrated, setSocialHydrated] = useState(false);
+  const [isHeaderNotifOpen, setIsHeaderNotifOpen] = useState(false);
 
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [avatarSaving, setAvatarSaving] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarTick, setAvatarTick] = useState(0);
 
   const [favoriteGameIds, setFavoriteGameIds] = useState<string[]>([]);
   const [allGamesOpen, setAllGamesOpen] = useState(true);
@@ -233,6 +253,13 @@ export default function HomePage() {
   const [ledColor, setLedColor] = useState("#7c5cff");
   const [ledIntensity, setLedIntensity] = useState(18);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onAvatar = () => setAvatarTick((t) => t + 1);
+    window.addEventListener("rnd:avatar-updated", onAvatar);
+    return () => window.removeEventListener("rnd:avatar-updated", onAvatar);
+  }, []);
+
   const currentUser = authUser
     ? socialStore.users[authUser.id] ?? {
         id: authUser.id,
@@ -242,16 +269,20 @@ export default function HomePage() {
     : null;
 
   const currentAvatarUrl = useMemo(() => {
+    void avatarTick;
     if (!authUser) return null;
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem(`rnd_avatar_${authUser.id}`);
-      if (saved && PRESET_AVATARS.includes(saved)) return saved;
+      if (isValidAvatarUrl(saved)) return saved;
     }
-    if (authUser.avatarUrl && PRESET_AVATARS.includes(authUser.avatarUrl)) {
-      return authUser.avatarUrl;
+    if (isValidAvatarUrl(authUser.avatarUrl)) {
+      return authUser.avatarUrl || null;
     }
     return PRESET_AVATARS[0] || null;
-  }, [authUser]);
+  }, [authUser, avatarTick]);
+
+  const notifications = socialStore.notifications ?? [];
+  const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
 
   const getAccessToken = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
@@ -263,34 +294,105 @@ export default function HomePage() {
     setAuthUser(null);
     setActiveRoom(null);
     setIsAvatarModalOpen(false);
+    setIsHeaderNotifOpen(false);
     clearSocialSnapshot();
     dispatchSocial({ type: "RESET_SOCIAL_STORE" });
     setIsAuthModalOpen(false);
   }, []);
 
+  const applyAvatarUrl = useCallback(
+    async (avatarUrl: string) => {
+      if (!authUser) return;
+      if (typeof window !== "undefined") {
+        localStorage.setItem(`rnd_avatar_${authUser.id}`, avatarUrl);
+        window.dispatchEvent(
+          new CustomEvent("rnd:avatar-updated", {
+            detail: { userId: authUser.id, avatarUrl },
+          })
+        );
+      }
+      setAuthUser((prev) => (prev ? { ...prev, avatarUrl } : prev));
+      setAvatarTick((t) => t + 1);
+      await supabase.auth.updateUser({
+        data: { avatar_url: avatarUrl },
+      });
+    },
+    [authUser]
+  );
+
   const handleSelectAvatar = useCallback(
     async (avatarPath: string) => {
       if (!authUser || !PRESET_AVATARS.includes(avatarPath)) return;
       setAvatarSaving(true);
+      setAvatarError(null);
       try {
-        if (typeof window !== "undefined") {
-          localStorage.setItem(`rnd_avatar_${authUser.id}`, avatarPath);
-          window.dispatchEvent(
-            new CustomEvent("rnd:avatar-updated", {
-              detail: { userId: authUser.id, avatarUrl: avatarPath },
-            })
-          );
-        }
-        setAuthUser((prev) => (prev ? { ...prev, avatarUrl: avatarPath } : prev));
-        await supabase.auth.updateUser({
-          data: { avatar_url: avatarPath },
-        });
+        await applyAvatarUrl(avatarPath);
         setIsAvatarModalOpen(false);
       } finally {
         setAvatarSaving(false);
       }
     },
-    [authUser]
+    [applyAvatarUrl, authUser]
+  );
+
+  const handleGalleryUpload = useCallback(
+    async (file: File | undefined) => {
+      if (!authUser || !file) return;
+      if (!file.type.startsWith("image/")) {
+        setAvatarError("Lütfen geçerli bir görsel dosyası seç.");
+        return;
+      }
+      if (file.size > 3 * 1024 * 1024) {
+        setAvatarError("Görsel boyutu en fazla 3 MB olabilir.");
+        return;
+      }
+
+      setAvatarSaving(true);
+      setAvatarError(null);
+      try {
+        const ext = file.name.split(".").pop()?.toLowerCase() || "png";
+        const filePath = `${authUser.id}/avatar.${ext}`;
+        const { error: uploadError } = await supabase.storage
+          .from("avatars")
+          .upload(filePath, file, { upsert: true, contentType: file.type });
+
+        if (!uploadError) {
+          const { data } = supabase.storage.from("avatars").getPublicUrl(filePath);
+          const publicUrl = `${data.publicUrl}?v=${Date.now()}`;
+          await applyAvatarUrl(publicUrl);
+          setIsAvatarModalOpen(false);
+          return;
+        }
+
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Dosya okunamadı."));
+          reader.readAsDataURL(file);
+        });
+
+        if (dataUrl.startsWith("data:image/")) {
+          if (typeof window !== "undefined") {
+            localStorage.setItem(`rnd_avatar_${authUser.id}`, dataUrl);
+            window.dispatchEvent(
+              new CustomEvent("rnd:avatar-updated", {
+                detail: { userId: authUser.id, avatarUrl: dataUrl },
+              })
+            );
+          }
+          setAuthUser((prev) => (prev ? { ...prev, avatarUrl: dataUrl } : prev));
+          setAvatarTick((t) => t + 1);
+          setIsAvatarModalOpen(false);
+        } else {
+          setAvatarError("Fotoğraf yüklenemedi.");
+        }
+      } catch {
+        setAvatarError("Galeri yüklemesi sırasında bir sorun oluştu.");
+      } finally {
+        setAvatarSaving(false);
+      }
+    },
+    [applyAvatarUrl, authUser]
   );
 
   const loadRoomParticipants = useCallback(async () => {
@@ -385,6 +487,37 @@ export default function HomePage() {
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
   }, []);
 
+  const fetchPosts = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setListError(null);
+    try {
+      const res = await fetch("/api/posts", { cache: "no-store" });
+      if (!res.ok) throw new Error("İlanlar alınamadı.");
+      const data = await res.json();
+      const list: Post[] = Array.isArray(data) ? data : data.posts || data.data || [];
+      setPosts(list);
+    } catch (err) {
+      console.error(err);
+      if (!silent) setListError("İlanlar yüklenirken bir sorun oluştu.");
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchPosts(false);
+  }, [fetchPosts]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      void fetchPosts(true);
+      if (sessionUserId) {
+        void loadRoomParticipants();
+      }
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [fetchPosts, loadRoomParticipants, sessionUserId]);
+
   useEffect(() => {
     if (!sessionUserId) return;
     void loadRoomParticipants();
@@ -396,6 +529,7 @@ export default function HomePage() {
         { event: "*", schema: "public", table: "room_participants" },
         () => {
           void loadRoomParticipants();
+          void fetchPosts(true);
         }
       )
       .subscribe();
@@ -403,7 +537,7 @@ export default function HomePage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [loadRoomParticipants, sessionUserId]);
+  }, [fetchPosts, loadRoomParticipants, sessionUserId]);
 
   useEffect(() => {
     if (!liveRoomIdForChat) {
@@ -491,10 +625,7 @@ export default function HomePage() {
         typeof user.user_metadata?.avatar_url === "string"
           ? user.user_metadata.avatar_url
           : undefined;
-      const metaAvatar =
-        rawMetaAvatar && PRESET_AVATARS.includes(rawMetaAvatar)
-          ? rawMetaAvatar
-          : undefined;
+      const metaAvatar = isValidAvatarUrl(rawMetaAvatar) ? rawMetaAvatar : undefined;
 
       if (metaAvatar && typeof window !== "undefined") {
         localStorage.setItem(`rnd_avatar_${user.id}`, metaAvatar);
@@ -600,27 +731,6 @@ export default function HomePage() {
     );
   }, []);
 
-  const fetchPosts = useCallback(async () => {
-    setLoading(true);
-    setListError(null);
-    try {
-      const res = await fetch("/api/posts", { cache: "no-store" });
-      if (!res.ok) throw new Error("İlanlar alınamadı.");
-      const data = await res.json();
-      const list: Post[] = Array.isArray(data) ? data : data.posts || data.data || [];
-      setPosts(list);
-    } catch (err) {
-      console.error(err);
-      setListError("İlanlar yüklenirken bir sorun oluştu.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchPosts();
-  }, [fetchPosts]);
-
   const handleDeletePost = useCallback(
     async (postId: string | number) => {
       const key = String(postId);
@@ -653,10 +763,11 @@ export default function HomePage() {
         setPosts((prev) => prev.filter((item) => String(item.id) !== key));
         if (activeRoom?.postId === key) setActiveRoom(null);
         dispatchSocial({ type: "LEAVE_ROOM", roomId: `room_post_${key}` });
-        void supabase
+        await supabase
           .from("room_participants")
           .delete()
           .eq("room_id", `room_post_${key}`);
+        await loadRoomParticipants();
         setDeleteSuccess("İlan silindi.");
       } catch {
         setListError("Silme isteği sırasında sunucuya ulaşılamadı.");
@@ -664,7 +775,7 @@ export default function HomePage() {
         setDeletingPostId(null);
       }
     },
-    [activeRoom?.postId, getAccessToken, sessionUserId]
+    [activeRoom?.postId, getAccessToken, loadRoomParticipants, sessionUserId]
   );
 
   const sendMessageToRoom = useCallback(
@@ -730,7 +841,7 @@ export default function HomePage() {
     await sendMessageToRoom(liveRoomIdForChat, roomInput);
   };
 
-  const handleLeaveActiveRoom = async () => {
+  const handleLeaveActiveRoom = useCallback(async () => {
     const roomId = liveRoomIdForChat;
     if (!roomId || !sessionUserId) {
       setActiveRoom(null);
@@ -743,8 +854,33 @@ export default function HomePage() {
       .eq("room_id", roomId)
       .eq("user_id", sessionUserId);
     await loadRoomParticipants();
+    await fetchPosts(true);
     setActiveRoom(null);
-  };
+  }, [fetchPosts, liveRoomIdForChat, loadRoomParticipants, sessionUserId]);
+
+  useEffect(() => {
+    if (!liveRoomIdForChat || !sessionUserId || loading) return;
+
+    const checkRoomExpiry = () => {
+      const targetPostId = liveRoomIdForChat.replace("room_post_", "");
+      const targetPost = posts.find((p) => String(p.id) === targetPostId);
+      const rawDate = targetPost?.created_at || targetPost?.createdAt;
+      const createdMs = rawDate ? new Date(rawDate).getTime() : NaN;
+      const isExpired =
+        Number.isFinite(createdMs) && Date.now() - createdMs >= ROOM_TTL_MS;
+
+      if (!targetPost || isExpired) {
+        setRoomNotice(
+          "Odanın 15 dakikalık süresi dolduğu için otomatik olarak çıkarıldın."
+        );
+        void handleLeaveActiveRoom();
+      }
+    };
+
+    checkRoomExpiry();
+    const timer = window.setInterval(checkRoomExpiry, 10_000);
+    return () => window.clearInterval(timer);
+  }, [handleLeaveActiveRoom, liveRoomIdForChat, loading, posts, sessionUserId]);
 
   const sidebarGames = useMemo<SidebarGameItem[]>(() => {
     const counts = new Map<string, number>();
@@ -812,7 +948,8 @@ export default function HomePage() {
       setTitle("");
       setDescription("");
       setMaxPlayers(5);
-      await fetchPosts();
+      await fetchPosts(true);
+      await loadRoomParticipants();
       setTimeout(() => {
         setIsPostModalOpen(false);
         setFeedback(null);
@@ -1180,7 +1317,7 @@ export default function HomePage() {
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+              <div className="relative flex shrink-0 items-center gap-2 sm:gap-3">
                 {currentUser && (
                   <button
                     type="button"
@@ -1206,11 +1343,25 @@ export default function HomePage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setIsHeaderNotifOpen((prev) => !prev)}
+                  className="relative flex h-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-[#161e30] px-3 text-sm font-semibold text-white transition hover:border-[#6d4aff]/60 hover:bg-[#1e2840]"
+                  title="Bildirimler"
+                >
+                  <span>🔔</span>
+                  {unreadNotificationsCount > 0 && (
+                    <span className="ml-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      {unreadNotificationsCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     if (!currentUser) {
                       setIsAuthModalOpen(true);
                       return;
                     }
+                    setAvatarError(null);
                     setIsAvatarModalOpen(true);
                   }}
                   className="flex h-11 shrink-0 items-center gap-2.5 rounded-xl border border-white/15 bg-[#161e30] pl-2 pr-4 text-sm font-semibold text-white transition hover:border-[#6d4aff]/60 hover:bg-[#1e2840]"
@@ -1238,6 +1389,70 @@ export default function HomePage() {
                     <span>Giriş Yap</span>
                   )}
                 </button>
+
+                {isHeaderNotifOpen && (
+                  <div className="absolute right-0 top-14 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/10 bg-[#121826] p-3.5 shadow-2xl">
+                    <div className="mb-2.5 flex items-center justify-between border-b border-white/[0.08] pb-2">
+                      <h2 className="text-xs font-bold text-white">Bildirimler</h2>
+                      <div className="flex items-center gap-2">
+                        {unreadNotificationsCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              dispatchSocial({ type: "MARK_ALL_NOTIFICATIONS_READ" })
+                            }
+                            className="text-[10px] font-semibold text-[#c4b5fd] hover:text-white"
+                          >
+                            Tümünü Okundu Yap
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setIsHeaderNotifOpen(false)}
+                          className="text-xs text-slate-400 hover:text-white"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                    {notifications.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-slate-400">
+                        Henüz bildirim yok.
+                      </p>
+                    ) : (
+                      <div className="max-h-72 space-y-1.5 overflow-y-auto">
+                        {notifications.map((notif) => (
+                          <button
+                            key={notif.id}
+                            type="button"
+                            onClick={() => {
+                              dispatchSocial({
+                                type: "MARK_NOTIFICATION_READ",
+                                notificationId: notif.id,
+                              });
+                              setActiveSection("sosyal");
+                              setSocialTab("kesfet");
+                              setIsHeaderNotifOpen(false);
+                            }}
+                            className={`w-full rounded-xl border p-2.5 text-left text-xs transition ${
+                              notif.read
+                                ? "border-white/[0.05] bg-[#0e1320] text-slate-400"
+                                : "border-[#6d4aff]/40 bg-[#6d4aff]/10 text-white"
+                            }`}
+                          >
+                            <p className="leading-snug">
+                              {formatTopNotificationText(
+                                notif.type,
+                                notif.actorHandle,
+                                notif.preview
+                              )}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </header>
@@ -1245,37 +1460,46 @@ export default function HomePage() {
           {activeSection === "sosyal" ? (
             <main className="grid min-w-0 flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
               <div className="min-w-0 space-y-4 lg:col-span-8">
-                {socialTab === "profil" && currentUser && (
-                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#111724] p-4">
-                    <div className="flex items-center gap-3.5">
-                      <img
-                        src={currentAvatarUrl || PRESET_AVATARS[0]}
-                        alt={currentUser.handle}
-                        className="h-14 w-14 rounded-2xl object-cover ring-2 ring-[#6d4aff]/60"
-                      />
-                      <div>
-                        <h2 className="text-sm font-bold text-white">@{currentUser.handle}</h2>
-                        <p className="text-xs text-slate-400">
-                          Hazır profil fotoğraflarından kendi avatarını seç
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setIsAvatarModalOpen(true)}
-                      className="rounded-xl bg-[#6d4aff] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#7b5cff]"
-                    >
-                      Avatar Değiştir
-                    </button>
-                  </div>
-                )}
-
                 <SocialHubSection
                   store={socialStore}
                   activeTab={socialTab}
                   onChangeTab={setSocialTab}
                   selectedGame={selectedSocialGame}
                   currentUserAvatar={currentAvatarUrl}
+                  onOpenEditProfile={() => {
+                    if (!currentUser) {
+                      setIsAuthModalOpen(true);
+                      return;
+                    }
+                    setAvatarError(null);
+                    setIsAvatarModalOpen(true);
+                  }}
+                  onCreateFeedPost={(payload) =>
+                    dispatchSocial({ type: "CREATE_FEED_POST", ...payload })
+                  }
+                  onToggleFeedLike={(postId) =>
+                    dispatchSocial({ type: "TOGGLE_FEED_LIKE", postId })
+                  }
+                  onAddFeedComment={(postId, delta) =>
+                    dispatchSocial({ type: "ADD_FEED_COMMENT_COUNT", postId, delta })
+                  }
+                  onAddFeedCommentBody={(postId, body, authorAvatarUrl) =>
+                    dispatchSocial({
+                      type: "ADD_FEED_COMMENT",
+                      postId,
+                      body,
+                      authorAvatarUrl,
+                    })
+                  }
+                  onRecordFeedDwell={(postId, seconds) =>
+                    dispatchSocial({ type: "RECORD_FEED_DWELL", postId, seconds })
+                  }
+                  onMarkNotificationRead={(notificationId) =>
+                    dispatchSocial({ type: "MARK_NOTIFICATION_READ", notificationId })
+                  }
+                  onMarkAllNotificationsRead={() =>
+                    dispatchSocial({ type: "MARK_ALL_NOTIFICATIONS_READ" })
+                  }
                   onSendFriendRequest={(toUserId, note, gameSlug) =>
                     dispatchSocial({
                       type: "SEND_FRIEND_REQUEST",
@@ -1659,6 +1883,7 @@ export default function HomePage() {
                                         { onConflict: "room_id,user_id" }
                                       );
                                     await loadRoomParticipants();
+                                    await fetchPosts(true);
 
                                     setActiveRoom({
                                       roomId,
@@ -1987,7 +2212,7 @@ export default function HomePage() {
               <div>
                 <h2 className="text-base font-bold text-white">Profil Fotoğrafı Seç</h2>
                 <p className="text-[11px] text-slate-400">
-                  Yüklenen hazır avatarlardan birini seç
+                  Hazır avatar seç veya galerinden fotoğraf yükle
                 </p>
               </div>
               <button
@@ -1998,6 +2223,33 @@ export default function HomePage() {
                 ✕
               </button>
             </div>
+
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.currentTarget.value = "";
+                void handleGalleryUpload(file);
+              }}
+            />
+
+            <button
+              type="button"
+              disabled={avatarSaving}
+              onClick={() => galleryInputRef.current?.click()}
+              className="mb-3.5 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#6d4aff]/60 bg-[#6d4aff]/10 px-4 py-2.5 text-xs font-semibold text-[#c4b5fd] transition hover:bg-[#6d4aff]/20 disabled:opacity-50"
+            >
+              <span>{avatarSaving ? "Yükleniyor..." : "Galeriden Fotoğraf Yükle"}</span>
+            </button>
+
+            {avatarError && (
+              <p className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {avatarError}
+              </p>
+            )}
 
             <div className="grid grid-cols-3 gap-3">
               {PRESET_AVATARS.map((avatarPath, i) => {

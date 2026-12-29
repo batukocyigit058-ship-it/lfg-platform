@@ -77,6 +77,16 @@ function cleanString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value.trim() : fallback;
 }
 
+function parseSlots(body: Record<string, unknown>): string {
+  const rawMax = Number(body.maxPlayers ?? body.max_players);
+  if (Number.isFinite(rawMax) && rawMax >= 2) {
+    return `1/${Math.min(20, Math.floor(rawMax))}`;
+  }
+  const rawSlots = cleanString(body.slots);
+  if (/^\d+\/\d+$/.test(rawSlots)) return rawSlots;
+  return "1/5";
+}
+
 function createAuthedClient(accessToken: string) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -120,7 +130,10 @@ export async function GET(req: Request) {
 
   const { data, error } = await query;
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: error.message },
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
   }
 
   const posts = (data ?? []).map((row) => mapRowToPost(row as DbPostRow));
@@ -128,7 +141,7 @@ export async function GET(req: Request) {
     { ok: true, posts },
     {
       status: 200,
-      headers: { "Cache-Control": "no-store" },
+      headers: { "Cache-Control": "no-store, max-age=0" },
     }
   );
 }
@@ -152,6 +165,7 @@ export async function POST(req: Request) {
   const title = cleanString(body.title);
   const description = cleanString(body.description);
   const note = cleanString(body.note ?? body.description ?? body.content);
+  const slots = parseSlots(body);
   const acceptedRules = body.acceptedRules === true;
 
   if (nickname.length < 2 || note.length < 5) {
@@ -187,7 +201,7 @@ export async function POST(req: Request) {
       title,
       description,
       note,
-      slots: "1/5",
+      slots,
     })
     .select("id, user_id, nickname, game, rank, age_group, mic, title, description, note, slots, created_at")
     .single();
@@ -199,7 +213,10 @@ export async function POST(req: Request) {
     );
   }
 
-  return NextResponse.json({ ok: true, post: mapRowToPost(data as DbPostRow) }, { status: 201 });
+  return NextResponse.json(
+    { ok: true, post: mapRowToPost(data as DbPostRow) },
+    { status: 201, headers: { "Cache-Control": "no-store, max-age=0" } }
+  );
 }
 
 export async function DELETE(req: Request) {
@@ -249,5 +266,8 @@ export async function DELETE(req: Request) {
     );
   }
 
-  return NextResponse.json({ ok: true, deletedId: id }, { status: 200 });
+  return NextResponse.json(
+    { ok: true, deletedId: id },
+    { status: 200, headers: { "Cache-Control": "no-store, max-age=0" } }
+  );
 }

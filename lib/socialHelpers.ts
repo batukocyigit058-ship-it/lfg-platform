@@ -1,6 +1,7 @@
 import { validateLfgText } from "@/lib/moderation";
 import type {
   FriendshipState,
+  SocialFeedPost,
   SocialStoreSnapshot,
 } from "@/types/social";
 
@@ -43,8 +44,7 @@ export function guardSocialText(
         };
   }
 
-  const isAllowed =
-    modResult.ok ?? modResult.valid ?? true;
+  const isAllowed = modResult.ok ?? modResult.valid ?? true;
 
   if (!isAllowed) {
     return {
@@ -103,4 +103,66 @@ export function isFollowingUser(
   targetUserId: string
 ): boolean {
   return store.followingIds.includes(targetUserId);
+}
+
+/**
+ * Instagram-style ranking score:
+ * - Likes (x3) + Comments (x4) + Dwell seconds (x0.4)
+ * - Affinity boost if user follows the author or shares a favorite game
+ * - Time decay so stale posts naturally rotate out
+ */
+export function computeFeedRankingScore(
+  post: SocialFeedPost,
+  options?: {
+    followingIds?: string[];
+    favoriteGames?: string[];
+    nowMs?: number;
+  }
+): number {
+  const nowMs = options?.nowMs ?? Date.now();
+  const createdMs = new Date(post.createdAt).getTime();
+  const ageHours = Number.isFinite(createdMs)
+    ? Math.max(0, (nowMs - createdMs) / 3_600_000)
+    : 24;
+
+  const engagement =
+    post.likesCount * 3 +
+    post.commentsCount * 4 +
+    Math.min(post.dwellSeconds, 300) * 0.4;
+
+  const affinity =
+    (options?.followingIds?.includes(post.authorId) ? 12 : 0) +
+    (options?.favoriteGames?.includes(post.gameSlug) ? 6 : 0);
+
+  const recencyDecay = Math.pow(ageHours + 2, 1.15);
+
+  return (engagement + affinity + 2) / recencyDecay;
+}
+
+export function rankDiscoveryFeedPosts(
+  posts: SocialFeedPost[],
+  options?: {
+    followingIds?: string[];
+    favoriteGames?: string[];
+    blockedUserIds?: string[];
+    minEngagementThreshold?: number;
+  }
+): SocialFeedPost[] {
+  const blocked = new Set(options?.blockedUserIds ?? []);
+  const following = new Set(options?.followingIds ?? []);
+  const threshold = options?.minEngagementThreshold ?? 0;
+
+  return posts
+    .filter((post) => {
+      if (blocked.has(post.authorId)) return false;
+      const totalSignals =
+        post.likesCount + post.commentsCount + Math.floor(post.dwellSeconds / 15);
+      if (following.has(post.authorId)) return true;
+      return totalSignals >= threshold;
+    })
+    .slice()
+    .sort(
+      (a, b) =>
+        computeFeedRankingScore(b, options) - computeFeedRankingScore(a, options)
+    );
 }

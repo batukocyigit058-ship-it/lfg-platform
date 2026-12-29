@@ -1,12 +1,16 @@
 import { createInitialSocialSnapshot } from "@/lib/mockSocial";
 import { guardSocialText } from "@/lib/socialHelpers";
 import type {
+  FeedPostComment,
   FriendRequest,
   GameSlug,
   ModerationReport,
   ModerationReportReason,
   ModerationReportStatus,
   RoomChatMessage,
+  SocialFeedPost,
+  SocialNotification,
+  SocialNotificationType,
   SocialStoreSnapshot,
   UserProfile,
 } from "@/types/social";
@@ -42,6 +46,19 @@ export type SocialAction =
   | { type: "TOGGLE_ROOM_READY"; roomId: string }
   | { type: "SEND_ROOM_MESSAGE"; roomId: string; body: string }
   | {
+      type: "CREATE_FEED_POST";
+      gameSlug: GameSlug;
+      caption: string;
+      mediaUrl?: string;
+      authorAvatarUrl?: string;
+    }
+  | { type: "TOGGLE_FEED_LIKE"; postId: string }
+  | { type: "ADD_FEED_COMMENT_COUNT"; postId: string; delta?: number }
+  | { type: "ADD_FEED_COMMENT"; postId: string; body: string; authorAvatarUrl?: string }
+  | { type: "RECORD_FEED_DWELL"; postId: string; seconds: number }
+  | { type: "MARK_NOTIFICATION_READ"; notificationId: string }
+  | { type: "MARK_ALL_NOTIFICATIONS_READ" }
+  | {
       type: "REPORT_CONTENT";
       targetUserId: string;
       targetType: "user" | "room_message" | "post";
@@ -58,6 +75,30 @@ export type SocialAction =
     }
   | { type: "RESET_SOCIAL_STORE" };
 
+function appendNotification(
+  state: SocialStoreSnapshot,
+  payload: {
+    type: SocialNotificationType;
+    actorId: string;
+    postId?: string;
+    preview?: string;
+  }
+): SocialNotification[] {
+  const actor = state.users[payload.actorId];
+  const notification: SocialNotification = {
+    id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    type: payload.type,
+    actorId: payload.actorId,
+    actorHandle: actor?.handle ?? "oyuncu",
+    actorDisplayName: actor?.displayName ?? "Oyuncu",
+    postId: payload.postId,
+    preview: payload.preview,
+    createdAt: new Date().toISOString(),
+    read: false,
+  };
+  return [notification, ...(state.notifications ?? [])].slice(0, 60);
+}
+
 export function socialReducer(
   state: SocialStoreSnapshot,
   action: SocialAction
@@ -66,7 +107,11 @@ export function socialReducer(
 
   switch (action.type) {
     case "RESET_SOCIAL_STORE":
-      return createInitialSocialSnapshot();
+      return {
+        ...createInitialSocialSnapshot(),
+        feedPosts: [],
+        notifications: [],
+      };
 
     case "REGISTER_USER": {
       const cleanName = action.displayName.trim();
@@ -81,7 +126,6 @@ export function socialReducer(
 
       const resolvedUserId = action.userId?.trim() || `u_${Date.now()}`;
 
-      // Aynı handle başka bir kullanıcıya aitse engelle; kendi kaydını güncellemeye izin ver
       const handleTakenByOther = Object.entries(state.users).some(
         ([id, u]) => id !== resolvedUserId && u.handle.toLowerCase() === cleanHandle
       );
@@ -147,7 +191,11 @@ export function socialReducer(
 
     case "SWITCH_USER": {
       if (!action.userId) {
-        return createInitialSocialSnapshot();
+        return {
+          ...createInitialSocialSnapshot(),
+          feedPosts: [],
+          notifications: [],
+        };
       }
       if (!state.users[action.userId]) return state;
       return {
@@ -188,6 +236,11 @@ export function socialReducer(
       return {
         ...state,
         friendRequests: [newReq, ...state.friendRequests],
+        notifications: appendNotification(state, {
+          type: "friend_request",
+          actorId: meId,
+          preview: action.note.trim(),
+        }),
       };
     }
 
@@ -211,6 +264,11 @@ export function socialReducer(
         ...state,
         friendRequests: updatedRequests,
         friendIds: nextFriendIds,
+        notifications: appendNotification(state, {
+          type: "friend_accept",
+          actorId: otherId,
+          preview: "Arkadaşlık isteği kabul edildi.",
+        }),
       };
     }
 
@@ -222,6 +280,13 @@ export function socialReducer(
         followingIds: already
           ? state.followingIds.filter((id) => id !== action.targetUserId)
           : [...state.followingIds, action.targetUserId],
+        notifications: already
+          ? state.notifications
+          : appendNotification(state, {
+              type: "follow",
+              actorId: meId,
+              preview: `@${state.users[action.targetUserId]?.handle ?? "oyuncu"} takip edildi.`,
+            }),
       };
     }
 
@@ -243,7 +308,7 @@ export function socialReducer(
     }
 
     case "UPDATE_BIO": {
-      const check = guardSocialText(action.bio, { maxLength: 240 });
+      const check = guardSocialText(action.bio, { maxLength: 240, allowEmpty: true });
       if (!check.ok || !meId || !state.users[meId]) return state;
       return {
         ...state,
@@ -378,6 +443,168 @@ export function socialReducer(
             updatedAt: msg.createdAt,
           },
         },
+      };
+    }
+
+    case "CREATE_FEED_POST": {
+      if (!meId) return state;
+      const author = state.users[meId];
+      const check = guardSocialText(action.caption, { maxLength: 320 });
+      if (!check.ok) return state;
+
+      const cleanMediaUrl = action.mediaUrl?.trim();
+      const isSafeMedia =
+        !cleanMediaUrl ||
+        /^https?:\/\//i.test(cleanMediaUrl) ||
+        cleanMediaUrl.startsWith("data:image/") ||
+        cleanMediaUrl.startsWith("/");
+
+      const post: SocialFeedPost = {
+        id: `feed_${Date.now()}`,
+        authorId: meId,
+        authorHandle: author?.handle ?? "oyuncu",
+        authorDisplayName: author?.displayName ?? "Oyuncu",
+        authorAvatarUrl: action.authorAvatarUrl ?? author?.avatarUrl,
+        gameSlug: action.gameSlug,
+        caption: action.caption.trim(),
+        mediaUrl: isSafeMedia ? cleanMediaUrl : undefined,
+        createdAt: new Date().toISOString(),
+        likesCount: 0,
+        commentsCount: 0,
+        dwellSeconds: 0,
+        likedByUserIds: [],
+        comments: [],
+      };
+
+      return {
+        ...state,
+        feedPosts: [post, ...(state.feedPosts ?? [])],
+      };
+    }
+
+    case "TOGGLE_FEED_LIKE": {
+      if (!meId) return state;
+      const currentFeed = state.feedPosts ?? [];
+      let likedNow = false;
+      let targetPost: SocialFeedPost | undefined;
+
+      const nextFeed = currentFeed.map((post) => {
+        if (post.id !== action.postId) return post;
+        targetPost = post;
+        const liked = post.likedByUserIds.includes(meId);
+        likedNow = !liked;
+        const nextLikedBy = liked
+          ? post.likedByUserIds.filter((id) => id !== meId)
+          : [...post.likedByUserIds, meId];
+        return {
+          ...post,
+          likedByUserIds: nextLikedBy,
+          likesCount: Math.max(0, post.likesCount + (liked ? -1 : 1)),
+        };
+      });
+
+      return {
+        ...state,
+        feedPosts: nextFeed,
+        notifications:
+          likedNow && targetPost
+            ? appendNotification(state, {
+                type: "like",
+                actorId: meId,
+                postId: targetPost.id,
+                preview: targetPost.caption,
+              })
+            : state.notifications,
+      };
+    }
+
+    case "ADD_FEED_COMMENT_COUNT": {
+      const delta = action.delta ?? 1;
+      const currentFeed = state.feedPosts ?? [];
+      return {
+        ...state,
+        feedPosts: currentFeed.map((post) =>
+          post.id === action.postId
+            ? { ...post, commentsCount: Math.max(0, post.commentsCount + delta) }
+            : post
+        ),
+      };
+    }
+
+    case "ADD_FEED_COMMENT": {
+      if (!meId) return state;
+      const check = guardSocialText(action.body, { maxLength: 200 });
+      if (!check.ok) return state;
+
+      const author = state.users[meId];
+      const comment: FeedPostComment = {
+        id: `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        authorId: meId,
+        authorHandle: author?.handle ?? "oyuncu",
+        authorDisplayName: author?.displayName ?? "Oyuncu",
+        authorAvatarUrl: action.authorAvatarUrl ?? author?.avatarUrl,
+        body: action.body.trim(),
+        createdAt: new Date().toISOString(),
+      };
+
+      const currentFeed = state.feedPosts ?? [];
+      let commentedPost: SocialFeedPost | undefined;
+
+      const nextFeed = currentFeed.map((post) => {
+        if (post.id !== action.postId) return post;
+        commentedPost = post;
+        const existingComments = post.comments ?? [];
+        const nextComments = [...existingComments, comment];
+        return {
+          ...post,
+          comments: nextComments,
+          commentsCount: nextComments.length,
+        };
+      });
+
+      return {
+        ...state,
+        feedPosts: nextFeed,
+        notifications: commentedPost
+          ? appendNotification(state, {
+              type: "comment",
+              actorId: meId,
+              postId: commentedPost.id,
+              preview: comment.body,
+            })
+          : state.notifications,
+      };
+    }
+
+    case "RECORD_FEED_DWELL": {
+      const safeSec = Math.max(0, Math.min(600, Math.floor(action.seconds)));
+      if (safeSec <= 0) return state;
+      const currentFeed = state.feedPosts ?? [];
+      return {
+        ...state,
+        feedPosts: currentFeed.map((post) =>
+          post.id === action.postId
+            ? { ...post, dwellSeconds: post.dwellSeconds + safeSec }
+            : post
+        ),
+      };
+    }
+
+    case "MARK_NOTIFICATION_READ": {
+      const current = state.notifications ?? [];
+      return {
+        ...state,
+        notifications: current.map((n) =>
+          n.id === action.notificationId ? { ...n, read: true } : n
+        ),
+      };
+    }
+
+    case "MARK_ALL_NOTIFICATIONS_READ": {
+      const current = state.notifications ?? [];
+      return {
+        ...state,
+        notifications: current.map((n) => ({ ...n, read: true })),
       };
     }
 

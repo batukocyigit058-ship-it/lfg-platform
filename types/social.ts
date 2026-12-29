@@ -46,6 +46,52 @@ export interface ModerationReport {
   resolvedAt?: string;
 }
 
+export interface FeedPostComment {
+  id: string;
+  authorId: string;
+  authorHandle: string;
+  authorDisplayName: string;
+  authorAvatarUrl?: string;
+  body: string;
+  createdAt: string;
+}
+
+export type SocialNotificationType =
+  | "like"
+  | "comment"
+  | "follow"
+  | "friend_request"
+  | "friend_accept";
+
+export interface SocialNotification {
+  id: string;
+  type: SocialNotificationType;
+  actorId: string;
+  actorHandle: string;
+  actorDisplayName: string;
+  postId?: string;
+  preview?: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface SocialFeedPost {
+  id: string;
+  authorId: string;
+  authorHandle: string;
+  authorDisplayName: string;
+  authorAvatarUrl?: string;
+  gameSlug: GameSlug;
+  caption: string;
+  mediaUrl?: string;
+  createdAt: string;
+  likesCount: number;
+  commentsCount: number;
+  dwellSeconds: number;
+  likedByUserIds: string[];
+  comments?: FeedPostComment[];
+}
+
 export interface UserProfile {
   id: string;
   handle: string;
@@ -120,4 +166,6 @@ export interface SocialStoreSnapshot {
   activeRoomId: string | null;
   rooms: Record<string, LfgRoomSession>;
   reports?: ModerationReport[];
+  feedPosts?: SocialFeedPost[];
+  notifications?: SocialNotification[];
 }

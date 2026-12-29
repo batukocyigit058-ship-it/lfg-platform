@@ -47,6 +47,12 @@ export function loadSocialSnapshot(): SocialStoreSnapshot {
       reports: Array.isArray(parsed.reports)
         ? parsed.reports
         : initial.reports ?? [],
+      feedPosts: Array.isArray(parsed.feedPosts)
+        ? parsed.feedPosts
+        : initial.feedPosts ?? [],
+      notifications: Array.isArray(parsed.notifications)
+        ? parsed.notifications
+        : initial.notifications ?? [],
     };
   } catch {
     return createInitialSocialSnapshot();
