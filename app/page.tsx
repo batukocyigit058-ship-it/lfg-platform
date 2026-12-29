@@ -316,6 +316,26 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const rawHash = window.location.hash;
+    if (!rawHash || !rawHash.includes("error")) return;
+
+    const hashParams = new URLSearchParams(rawHash.replace(/^#/, ""));
+    const errorCode = hashParams.get("error_code");
+    const errorDesc = hashParams.get("error_description");
+
+    if (errorCode === "otp_expired") {
+      setListError(
+        "Şifre sıfırlama bağlantısının süresi dolmuş veya daha önce kullanılmış. Yeni bir bağlantı iste."
+      );
+    } else if (errorDesc) {
+      setListError(`Bağlantı hatası: ${decodeURIComponent(errorDesc.replace(/\+/g, " "))}`);
+    }
+
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }, []);
+
+  useEffect(() => {
     if (!sessionUserId) return;
     void loadRoomParticipants();
 
@@ -443,7 +463,11 @@ export default function HomePage() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY" && typeof window !== "undefined") {
+        window.location.replace("/sifre-yenile");
+        return;
+      }
       syncAuthUser(session?.user ?? null);
     });
 
