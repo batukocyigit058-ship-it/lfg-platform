@@ -5,8 +5,8 @@ import { GAME_LABELS } from "@/lib/mockSocial";
 import { guardSocialText } from "@/lib/socialHelpers";
 import { supabase } from "@/lib/supabaseClient";
 import {
+  requestPasswordReset,
   signInAndSyncProfile,
-  signOutUser,
   signUpWithProfile,
   validateGmailAddress,
   validateStrongPassword,
@@ -51,13 +51,11 @@ const MOCK_USER_IDS = new Set([
 export function AuthModal({
   isOpen,
   onClose,
-  currentUserId,
   users,
   onRegister,
   onSwitchUser,
-  onSignOut,
 }: AuthModalProps) {
-  const [mode, setMode] = useState<"login" | "register" | "switch">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -68,20 +66,17 @@ export function AuthModal({
   const [acceptedRules, setAcceptedRules] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setMode("login");
       setError(null);
+      setInfoMessage(null);
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
-
-  const activeUser =
-    currentUserId && !MOCK_USER_IDS.has(currentUserId)
-      ? users[currentUserId] ?? null
-      : null;
 
   function toggleGame(slug: GameSlug) {
     setFavoriteGames((prev) =>
@@ -96,6 +91,7 @@ export function AuthModal({
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setInfoMessage(null);
 
     const cleanEmail = email.trim().toLowerCase();
     const emailErr = validateGmailAddress(cleanEmail);
@@ -146,9 +142,36 @@ export function AuthModal({
     onClose();
   }
 
+  async function handleForgotSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
+
+    const cleanEmail = email.trim().toLowerCase();
+    const emailErr = validateGmailAddress(cleanEmail);
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+
+    setSubmitting(true);
+    const { error: resetError } = await requestPasswordReset(cleanEmail);
+    setSubmitting(false);
+
+    if (resetError) {
+      setError(resetError.message || "Şifre sıfırlama bağlantısı gönderilemedi.");
+      return;
+    }
+
+    setInfoMessage(
+      `${cleanEmail} adresine şifre sıfırlama bağlantısı gönderildi. Gelen kutunu (ve Spam klasörünü) kontrol et.`
+    );
+  }
+
   async function handleRegisterSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setInfoMessage(null);
 
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = displayName.trim();
@@ -259,10 +282,11 @@ export function AuthModal({
               type="button"
               onClick={() => {
                 setError(null);
+                setInfoMessage(null);
                 setMode("login");
               }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                mode === "login"
+                mode === "login" || mode === "forgot"
                   ? "bg-[#6d4aff] text-white"
                   : "bg-white/[0.04] text-slate-300 hover:text-white"
               }`}
@@ -273,6 +297,7 @@ export function AuthModal({
               type="button"
               onClick={() => {
                 setError(null);
+                setInfoMessage(null);
                 setMode("register");
               }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
@@ -282,20 +307,6 @@ export function AuthModal({
               }`}
             >
               Kayıt Ol
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setError(null);
-                setMode("switch");
-              }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                mode === "switch"
-                  ? "bg-[#6d4aff] text-white"
-                  : "bg-white/[0.04] text-slate-300 hover:text-white"
-              }`}
-            >
-              Hesap Değiştir
             </button>
           </div>
           <button
@@ -334,6 +345,20 @@ export function AuthModal({
               className="w-full rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
             />
 
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setInfoMessage(null);
+                  setMode("forgot");
+                }}
+                className="text-xs font-medium text-[#a78bfa] hover:text-white hover:underline"
+              >
+                Şifremi Unuttum
+              </button>
+            </div>
+
             {error && (
               <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {error}
@@ -357,7 +382,58 @@ export function AuthModal({
               </button>
             </div>
           </form>
-        ) : mode === "register" ? (
+        ) : mode === "forgot" ? (
+          <form onSubmit={handleForgotSubmit} className="space-y-3">
+            <p className="text-[11px] text-slate-400">
+              Kayıtlı @gmail.com adresini yaz; şifre sıfırlama bağlantısı gönderelim.
+            </p>
+
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (error) setError(null);
+                if (infoMessage) setInfoMessage(null);
+              }}
+              placeholder="E-posta (ör: oyuncu@gmail.com)"
+              className="w-full rounded-lg border border-white/10 bg-[#0c101a] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+            />
+
+            {error && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {error}
+              </div>
+            )}
+
+            {infoMessage && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                {infoMessage}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setInfoMessage(null);
+                  setMode("login");
+                }}
+                className="rounded-lg border border-white/10 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/5"
+              >
+                ← Girişe Dön
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="rounded-lg bg-[#6d4aff] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7b5cff] disabled:opacity-50"
+              >
+                {submitting ? "Gönderiliyor..." : "Sıfırlama Bağlantısı Gönder"}
+              </button>
+            </div>
+          </form>
+        ) : (
           <form onSubmit={handleRegisterSubmit} className="space-y-3">
             <p className="text-[11px] text-slate-400">
               Para/ödeme yoktur. Yalnızca @gmail.com kabul edilir; şifre en az 8 karakter, büyük/küçük harf ve rakam içermelidir.
@@ -486,40 +562,6 @@ export function AuthModal({
               </button>
             </div>
           </form>
-        ) : (
-          <div className="space-y-3">
-            {activeUser ? (
-              <div className="flex items-center justify-between rounded-xl border border-[#6d4aff] bg-[#6d4aff]/15 px-3.5 py-2.5 text-xs text-white">
-                <div>
-                  <p className="font-semibold">{activeUser.displayName}</p>
-                  <p className="text-[11px] text-slate-300">@{activeUser.handle}</p>
-                </div>
-                <span className="text-[11px] font-medium">Aktif Oturum</span>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-white/10 bg-[#0c101a] px-3.5 py-3 text-xs text-slate-400">
-                Şu an aktif Supabase oturumu yok. Giriş Yap sekmesinden hesabınla giriş yap.
-              </div>
-            )}
-
-            {activeUser && (
-              <button
-                type="button"
-                onClick={async () => {
-                  setSubmitting(true);
-                  await signOutUser();
-                  await onSignOut?.();
-                  setSubmitting(false);
-                  onSwitchUser("");
-                  onClose();
-                }}
-                disabled={submitting}
-                className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
-              >
-                {submitting ? "Çıkış yapılıyor..." : "Oturumu Kapat"}
-              </button>
-            )}
-          </div>
         )}
       </div>
     </div>

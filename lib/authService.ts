@@ -127,6 +127,41 @@ export async function signInAndSyncProfile(email: string, password: string) {
   return { data, error: null };
 }
 
+export async function requestPasswordReset(email: string) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const emailError = validateGmailAddress(normalizedEmail);
+  if (emailError) {
+    return { data: null, error: new Error(emailError) };
+  }
+
+  const redirectTo =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/`
+      : "https://realnightduo.com/";
+
+  const { data, error } = await supabase.auth.resetPasswordForEmail(
+    normalizedEmail,
+    { redirectTo }
+  );
+
+  if (error) return { data: null, error };
+  return { data, error: null };
+}
+
+export async function updateUserPassword(newPassword: string) {
+  const passwordError = validateStrongPassword(newPassword);
+  if (passwordError) {
+    return { data: null, error: new Error(passwordError) };
+  }
+
+  const { data, error } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+
+  if (error) return { data: null, error };
+  return { data, error: null };
+}
+
 export async function signOutUser() {
   return supabase.auth.signOut();
 }
