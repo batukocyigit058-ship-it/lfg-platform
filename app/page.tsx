@@ -15,6 +15,7 @@ import {
 } from "@/lib/socialPersistence";
 import {
   fetchFollowerCount,
+  fetchFollowerUserIds,
   fetchFollowingUserIds,
   isFollowingUser,
   syncFollowToSupabase,
@@ -207,6 +208,7 @@ export default function HomePage() {
   const [userSearchQuery, setUserSearchQuery] = useState("");
   const [followNotice, setFollowNotice] = useState<string | null>(null);
   const [followerCount, setFollowerCount] = useState<number>(0);
+  const [followerUserIds, setFollowerUserIds] = useState<string[]>([]);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
@@ -303,11 +305,13 @@ export default function HomePage() {
 
   const refreshFollowStats = useCallback(async (userId: string) => {
     if (!userId) return;
-    const [count, followingIds] = await Promise.all([
+    const [count, followerIds, followingIds] = await Promise.all([
       fetchFollowerCount(userId),
+      fetchFollowerUserIds(userId),
       fetchFollowingUserIds(userId),
     ]);
     setFollowerCount(count);
+    setFollowerUserIds(followerIds);
     for (const targetId of followingIds) {
       if (!socialStore.followingIds.includes(targetId)) {
         dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId: targetId });
@@ -378,6 +382,7 @@ export default function HomePage() {
     await signOutUser();
     setAuthUser(null);
     setFollowerCount(0);
+    setFollowerUserIds([]);
     setActiveRoom(null);
     setViewedUserId(null);
     setIsAvatarModalOpen(false);
@@ -713,6 +718,7 @@ export default function HomePage() {
       if (!user) {
         setAuthUser(null);
         setFollowerCount(0);
+        setFollowerUserIds([]);
         clearSocialSnapshot();
         dispatchSocial({ type: "RESET_SOCIAL_STORE" });
         return;
@@ -1699,8 +1705,10 @@ export default function HomePage() {
                   selectedGame={selectedSocialGame}
                   currentUserAvatar={currentAvatarUrl}
                   followerCount={followerCount}
+                  followerUserIds={followerUserIds}
                   viewedUserId={viewedUserId}
                   onClearViewedUser={() => setViewedUserId(null)}
+                  onOpenUserProfile={openUserProfile}
                   onOpenEditProfile={() => {
                     if (!currentUser) {
                       setIsAuthModalOpen(true);

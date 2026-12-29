@@ -25,8 +25,10 @@ interface SocialHubSectionProps {
   selectedGame: GameSlug | "all";
   currentUserAvatar?: string | null;
   followerCount?: number;
+  followerUserIds?: string[];
   viewedUserId?: string | null;
   onClearViewedUser?: () => void;
+  onOpenUserProfile?: (userId: string) => void;
   onOpenEditProfile?: () => void;
   onOpenCreatePost?: () => void;
   onCreateFeedPost?: (payload: {
@@ -119,8 +121,10 @@ export function SocialHubSection({
   selectedGame,
   currentUserAvatar,
   followerCount,
+  followerUserIds,
   viewedUserId,
   onClearViewedUser,
+  onOpenUserProfile,
   onOpenEditProfile,
   onOpenCreatePost,
   onCreateFeedPost,
@@ -140,6 +144,7 @@ export function SocialHubSection({
 }: SocialHubSectionProps) {
   const me = store.currentUserId ? store.users[store.currentUserId] : undefined;
   const [playerSearch, setPlayerSearch] = useState("");
+  const [followModalMode, setFollowModalMode] = useState<"followers" | "following" | null>(null);
 
   const otherUsers = useMemo(() => {
     const q = playerSearch.trim().toLowerCase().replace(/^@/, "");
@@ -213,13 +218,27 @@ export function SocialHubSection({
     ? effectiveMyAvatar
     : profileTarget?.avatarUrl || DEFAULT_AVATAR;
 
+  const resolvedFollowerIds = useMemo(() => {
+    const merged = new Set<string>([
+      ...(followerUserIds ?? []),
+      ...(store.followerIds ?? []),
+    ]);
+    return Array.from(merged);
+  }, [followerUserIds, store.followerIds]);
+
   const displayedFollowerCount = useMemo(() => {
     if (!profileTarget) return 0;
     if (isViewingOwnProfile) {
-      return Math.max(followerCount ?? 0, store.followerIds.length);
+      return Math.max(followerCount ?? 0, resolvedFollowerIds.length);
     }
     return profileTarget.followersCount ?? 0;
-  }, [followerCount, isViewingOwnProfile, profileTarget, store.followerIds.length]);
+  }, [followerCount, isViewingOwnProfile, profileTarget, resolvedFollowerIds.length]);
+
+  const modalFollowUserIds = useMemo(() => {
+    if (!followModalMode) return [];
+    if (followModalMode === "followers") return resolvedFollowerIds;
+    return store.followingIds ?? [];
+  }, [followModalMode, resolvedFollowerIds, store.followingIds]);
 
   const [requestNotes, setRequestNotes] = useState<Record<string, string>>({});
   const [requestErrors, setRequestErrors] = useState<Record<string, string>>({});
@@ -1068,16 +1087,24 @@ export function SocialHubSection({
                         <span>
                           <strong className="text-white">{profileFeedPosts.length}</strong> Paylaşım
                         </span>
-                        <span>
+                        <button
+                          type="button"
+                          onClick={() => setFollowModalMode("followers")}
+                          className="underline-offset-2 hover:text-white hover:underline"
+                        >
                           <strong className="text-white">{displayedFollowerCount}</strong>{" "}
                           Takipçi
-                        </span>
-                        <span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFollowModalMode("following")}
+                          className="underline-offset-2 hover:text-white hover:underline"
+                        >
                           <strong className="text-white">
                             {isViewingOwnProfile ? store.followingIds.length : profileTarget.followingCount}
                           </strong>{" "}
                           Takip
-                        </span>
+                        </button>
                         <span>
                           <strong className="text-white">
                             {isViewingOwnProfile ? store.friendIds.length : profileTarget.friendsCount}
@@ -1297,6 +1324,96 @@ export function SocialHubSection({
               )}
             </>
           )}
+        </div>
+      )}
+
+      {followModalMode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setFollowModalMode(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/10 bg-[#121826] p-4 text-zinc-100 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-2.5">
+              <h3 className="text-sm font-bold text-white">
+                {followModalMode === "followers"
+                  ? `Takipçiler (${modalFollowUserIds.length})`
+                  : `Takip Edilenler (${modalFollowUserIds.length})`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setFollowModalMode(null)}
+                className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-white/5 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            {modalFollowUserIds.length === 0 ? (
+              <p className="py-5 text-center text-xs text-slate-400">
+                {followModalMode === "followers"
+                  ? "Henüz takip eden kullanıcı görünmüyor."
+                  : "Henüz takip edilen kullanıcı yok."}
+              </p>
+            ) : (
+              <div className="max-h-72 space-y-2 overflow-y-auto">
+                {modalFollowUserIds.map((userId) => {
+                  const user = store.users[userId];
+                  const isSelf = userId === store.currentUserId;
+                  const following = isFollowingUser(store, userId);
+
+                  return (
+                    <div
+                      key={userId}
+                      className="flex items-center justify-between gap-2.5 rounded-xl border border-white/[0.06] bg-[#0e1320] px-3 py-2 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFollowModalMode(null);
+                          onOpenUserProfile?.(userId);
+                        }}
+                        className="flex min-w-0 items-center gap-2.5 text-left"
+                      >
+                        <img
+                          src={user?.avatarUrl || DEFAULT_AVATAR}
+                          alt={user?.displayName ?? userId}
+                          className="h-9 w-9 shrink-0 rounded-full border border-white/10 object-cover"
+                          onError={(e) => {
+                            e.currentTarget.src = DEFAULT_AVATAR;
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-white hover:underline">
+                            {user?.displayName ?? "Oyuncu"}
+                          </p>
+                          <p className="truncate text-[11px] text-slate-400">
+                            @{user?.handle ?? userId.slice(0, 8)}
+                          </p>
+                        </div>
+                      </button>
+
+                      {!isSelf && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleFollow(userId)}
+                          className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                            following
+                              ? "border border-sky-500/40 bg-sky-500/15 text-sky-300"
+                              : "bg-[#6d4aff] text-white hover:bg-[#7b5cff]"
+                          }`}
+                        >
+                          {following ? "Takip Ediliyor" : "Takip Et"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
