@@ -136,8 +136,8 @@ export async function requestPasswordReset(email: string) {
 
   const redirectTo =
     typeof window !== "undefined"
-      ? `${window.location.origin}/`
-      : "https://realnightduo.com/";
+      ? `${window.location.origin}/sifre-yenile`
+      : "https://realnightduo.com/sifre-yenile";
 
   const { data, error } = await supabase.auth.resetPasswordForEmail(
     normalizedEmail,
