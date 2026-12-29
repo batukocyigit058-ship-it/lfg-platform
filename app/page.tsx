@@ -54,6 +54,7 @@ type SessionUserSummary = {
   email?: string;
   handle: string;
   displayName: string;
+  avatarUrl?: string;
 };
 
 type RoomParticipantRow = {
@@ -80,6 +81,15 @@ type RoomMessageRow = {
 };
 
 const MAX_PLAYER_OPTIONS = [2, 3, 4, 5, 6, 8, 10] as const;
+
+const PRESET_AVATARS = [
+  "/avatars/avatar-1.png",
+  "/avatars/avatar-2.png",
+  "/avatars/avatar-3.png",
+  "/avatars/avatar-4.png",
+  "/avatars/avatar-5.png",
+  "/avatars/avatar-6.png",
+];
 
 const GAMES: GameItem[] = [
   { id: "Tümü", name: "Tüm Oyunlar", tag: "Hepsi", badge: "ALL", accent: "#71717a" },
@@ -201,6 +211,8 @@ export default function HomePage() {
 
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
+  const [avatarSaving, setAvatarSaving] = useState(false);
 
   const [favoriteGameIds, setFavoriteGameIds] = useState<string[]>([]);
   const [allGamesOpen, setAllGamesOpen] = useState(true);
@@ -229,6 +241,18 @@ export default function HomePage() {
       }
     : null;
 
+  const currentAvatarUrl = useMemo(() => {
+    if (!authUser) return null;
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem(`rnd_avatar_${authUser.id}`);
+      if (saved && PRESET_AVATARS.includes(saved)) return saved;
+    }
+    if (authUser.avatarUrl && PRESET_AVATARS.includes(authUser.avatarUrl)) {
+      return authUser.avatarUrl;
+    }
+    return PRESET_AVATARS[0] || null;
+  }, [authUser]);
+
   const getAccessToken = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
     return data.session?.access_token ?? null;
@@ -238,10 +262,36 @@ export default function HomePage() {
     await signOutUser();
     setAuthUser(null);
     setActiveRoom(null);
+    setIsAvatarModalOpen(false);
     clearSocialSnapshot();
     dispatchSocial({ type: "RESET_SOCIAL_STORE" });
     setIsAuthModalOpen(false);
   }, []);
+
+  const handleSelectAvatar = useCallback(
+    async (avatarPath: string) => {
+      if (!authUser || !PRESET_AVATARS.includes(avatarPath)) return;
+      setAvatarSaving(true);
+      try {
+        if (typeof window !== "undefined") {
+          localStorage.setItem(`rnd_avatar_${authUser.id}`, avatarPath);
+          window.dispatchEvent(
+            new CustomEvent("rnd:avatar-updated", {
+              detail: { userId: authUser.id, avatarUrl: avatarPath },
+            })
+          );
+        }
+        setAuthUser((prev) => (prev ? { ...prev, avatarUrl: avatarPath } : prev));
+        await supabase.auth.updateUser({
+          data: { avatar_url: avatarPath },
+        });
+        setIsAvatarModalOpen(false);
+      } finally {
+        setAvatarSaving(false);
+      }
+    },
+    [authUser]
+  );
 
   const loadRoomParticipants = useCallback(async () => {
     const { data, error } = await supabase
@@ -437,12 +487,25 @@ export default function HomePage() {
         typeof user.user_metadata?.display_name === "string"
           ? user.user_metadata.display_name
           : metaHandle;
+      const rawMetaAvatar =
+        typeof user.user_metadata?.avatar_url === "string"
+          ? user.user_metadata.avatar_url
+          : undefined;
+      const metaAvatar =
+        rawMetaAvatar && PRESET_AVATARS.includes(rawMetaAvatar)
+          ? rawMetaAvatar
+          : undefined;
+
+      if (metaAvatar && typeof window !== "undefined") {
+        localStorage.setItem(`rnd_avatar_${user.id}`, metaAvatar);
+      }
 
       const summary: SessionUserSummary = {
         id: user.id,
         email: user.email,
         handle: metaHandle.toLowerCase(),
         displayName: metaDisplay,
+        avatarUrl: metaAvatar,
       };
 
       setAuthUser(summary);
@@ -1117,19 +1180,12 @@ export default function HomePage() {
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsAuthModalOpen(true)}
-                  className="shrink-0 rounded-xl border border-white/10 bg-[#151c2c] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-white/20 hover:text-white sm:px-3 sm:py-2 sm:text-xs"
-                >
-                  {currentUser ? `@${currentUser.handle}` : "Giriş Yap"}
-                </button>
+              <div className="flex shrink-0 items-center gap-2 sm:gap-3">
                 {currentUser && (
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="shrink-0 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/20 sm:px-3 sm:py-2 sm:text-xs"
+                    className="h-10 shrink-0 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
                   >
                     Çıkış Yap
                   </button>
@@ -1144,9 +1200,43 @@ export default function HomePage() {
                     setFeedback(null);
                     setIsPostModalOpen(true);
                   }}
-                  className="shrink-0 rounded-xl bg-[#6d4aff] px-3 py-1.5 text-xs font-semibold text-white shadow-[0_0_20px_rgba(109,74,255,0.38)] transition hover:bg-[#7b5cff] sm:px-4 sm:py-2 sm:text-sm"
+                  className="h-10 shrink-0 rounded-xl bg-[#6d4aff] px-4 text-xs font-semibold text-white shadow-[0_0_20px_rgba(109,74,255,0.38)] transition hover:bg-[#7b5cff] sm:text-sm"
                 >
                   + İlan Aç
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!currentUser) {
+                      setIsAuthModalOpen(true);
+                      return;
+                    }
+                    setIsAvatarModalOpen(true);
+                  }}
+                  className="flex h-11 shrink-0 items-center gap-2.5 rounded-xl border border-white/15 bg-[#161e30] pl-2 pr-4 text-sm font-semibold text-white transition hover:border-[#6d4aff]/60 hover:bg-[#1e2840]"
+                >
+                  {currentUser ? (
+                    <>
+                      <span className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#6d4aff]/25 text-xs font-bold text-white ring-2 ring-[#6d4aff]/50">
+                        {currentAvatarUrl ? (
+                          <img
+                            src={currentAvatarUrl}
+                            alt={currentUser.handle}
+                            className="absolute inset-0 h-full w-full object-cover"
+                            onError={(e) => {
+                              e.currentTarget.style.display = "none";
+                            }}
+                          />
+                        ) : null}
+                        <span className="pointer-events-none">
+                          {(currentUser.handle || "R").slice(0, 1).toUpperCase()}
+                        </span>
+                      </span>
+                      <span className="max-w-[130px] truncate">@{currentUser.handle}</span>
+                    </>
+                  ) : (
+                    <span>Giriş Yap</span>
+                  )}
                 </button>
               </div>
             </div>
@@ -1154,12 +1244,38 @@ export default function HomePage() {
 
           {activeSection === "sosyal" ? (
             <main className="grid min-w-0 flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
-              <div className="min-w-0 lg:col-span-8">
+              <div className="min-w-0 space-y-4 lg:col-span-8">
+                {socialTab === "profil" && currentUser && (
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#111724] p-4">
+                    <div className="flex items-center gap-3.5">
+                      <img
+                        src={currentAvatarUrl || PRESET_AVATARS[0]}
+                        alt={currentUser.handle}
+                        className="h-14 w-14 rounded-2xl object-cover ring-2 ring-[#6d4aff]/60"
+                      />
+                      <div>
+                        <h2 className="text-sm font-bold text-white">@{currentUser.handle}</h2>
+                        <p className="text-xs text-slate-400">
+                          Hazır profil fotoğraflarından kendi avatarını seç
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsAvatarModalOpen(true)}
+                      className="rounded-xl bg-[#6d4aff] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#7b5cff]"
+                    >
+                      Avatar Değiştir
+                    </button>
+                  </div>
+                )}
+
                 <SocialHubSection
                   store={socialStore}
                   activeTab={socialTab}
                   onChangeTab={setSocialTab}
                   selectedGame={selectedSocialGame}
+                  currentUserAvatar={currentAvatarUrl}
                   onSendFriendRequest={(toUserId, note, gameSlug) =>
                     dispatchSocial({
                       type: "SEND_FRIEND_REQUEST",
@@ -1854,6 +1970,59 @@ export default function HomePage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {isAvatarModalOpen && currentUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setIsAvatarModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/10 bg-[#121826] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div>
+                <h2 className="text-base font-bold text-white">Profil Fotoğrafı Seç</h2>
+                <p className="text-[11px] text-slate-400">
+                  Yüklenen hazır avatarlardan birini seç
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAvatarModalOpen(false)}
+                className="rounded-lg px-2 py-1 text-sm text-slate-400 hover:bg-white/5 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              {PRESET_AVATARS.map((avatarPath, i) => {
+                const selected = currentAvatarUrl === avatarPath;
+                return (
+                  <button
+                    key={avatarPath}
+                    type="button"
+                    disabled={avatarSaving}
+                    onClick={() => void handleSelectAvatar(avatarPath)}
+                    className={`group relative overflow-hidden rounded-2xl border p-1.5 transition ${
+                      selected
+                        ? "border-[#6d4aff] bg-[#6d4aff]/20 ring-2 ring-[#6d4aff]"
+                        : "border-white/10 bg-[#171e2f] hover:border-white/30"
+                    }`}
+                  >
+                    <img
+                      src={avatarPath}
+                      alt={`Avatar ${i + 1}`}
+                      className="aspect-square w-full rounded-xl object-cover"
+                    />
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

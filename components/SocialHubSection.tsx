@@ -21,6 +21,7 @@ interface SocialHubSectionProps {
   activeTab: MainTab;
   onChangeTab: (tab: MainTab) => void;
   selectedGame: GameSlug | "all";
+  currentUserAvatar?: string | null;
   onSendFriendRequest: (toUserId: string, note: string, gameSlug: GameSlug) => void;
   onRespondFriendRequest: (requestId: string, action: "accepted" | "declined") => void;
   onToggleFollow: (targetUserId: string) => void;
@@ -75,11 +76,14 @@ const REPORT_STATUS_LABEL: Record<ModerationReportStatus, string> = {
   dismissed: "Reddedildi",
 };
 
+const DEFAULT_AVATAR = "/avatars/avatar-1.png";
+
 export function SocialHubSection({
   store,
   activeTab,
   onChangeTab,
   selectedGame,
+  currentUserAvatar,
   onSendFriendRequest,
   onRespondFriendRequest,
   onToggleFollow,
@@ -92,6 +96,49 @@ export function SocialHubSection({
   const otherUsers = Object.values(store.users).filter(
     (u) => u.id !== store.currentUserId && !store.blockedUserIds.includes(u.id)
   );
+
+  const [liveAvatarUrl, setLiveAvatarUrl] = useState<string | null>(
+    currentUserAvatar ?? null
+  );
+
+  useEffect(() => {
+    if (currentUserAvatar) {
+      setLiveAvatarUrl(currentUserAvatar);
+      return;
+    }
+    if (typeof window !== "undefined" && store.currentUserId) {
+      const saved = localStorage.getItem(`rnd_avatar_${store.currentUserId}`);
+      if (saved) {
+        setLiveAvatarUrl(saved);
+        return;
+      }
+    }
+    setLiveAvatarUrl(me?.avatarUrl ?? DEFAULT_AVATAR);
+  }, [currentUserAvatar, store.currentUserId, me?.avatarUrl]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleAvatarUpdated = (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        userId?: string;
+        avatarUrl?: string;
+      }>;
+      if (
+        customEvent.detail?.userId &&
+        customEvent.detail.userId === store.currentUserId &&
+        customEvent.detail.avatarUrl
+      ) {
+        setLiveAvatarUrl(customEvent.detail.avatarUrl);
+      }
+    };
+    window.addEventListener("rnd:avatar-updated", handleAvatarUpdated);
+    return () => {
+      window.removeEventListener("rnd:avatar-updated", handleAvatarUpdated);
+    };
+  }, [store.currentUserId]);
+
+  const effectiveMyAvatar =
+    currentUserAvatar || liveAvatarUrl || me?.avatarUrl || DEFAULT_AVATAR;
 
   const [requestNotes, setRequestNotes] = useState<Record<string, string>>({});
   const [requestErrors, setRequestErrors] = useState<Record<string, string>>({});
@@ -527,17 +574,14 @@ export function SocialHubSection({
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                 <div className="flex items-center gap-3">
-                  {me.avatarUrl ? (
-                    <img
-                      src={me.avatarUrl}
-                      alt={me.displayName}
-                      className="h-14 w-14 rounded-2xl border border-zinc-700 object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-700 bg-zinc-800 text-sm font-bold text-zinc-200">
-                      {me.displayName.slice(0, 2).toUpperCase()}
-                    </div>
-                  )}
+                  <img
+                    src={effectiveMyAvatar}
+                    alt={me.displayName}
+                    className="h-14 w-14 rounded-2xl border border-zinc-700 object-cover ring-2 ring-[#6d4aff]/50"
+                    onError={(e) => {
+                      e.currentTarget.src = DEFAULT_AVATAR;
+                    }}
+                  />
                   <div>
                     <h2 className="text-base font-semibold text-white">
                       {me.displayName}{" "}
