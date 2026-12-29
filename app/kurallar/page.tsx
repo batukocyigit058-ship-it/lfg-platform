@@ -1,9 +1,9 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "Kurallar, KVKK ve 5651 İletişim | LFG.TR",
+  title: "Kurallar, KVKK ve 5651 İletişim | RND (RealNightDuo)",
   description:
-    "Topluluk kuralları, para/hesap satışı yasağı, KVKK aydınlatma metni ve 5651 kapsamındaki şikayet/iletişim kanalları.",
+    "RND (RealNightDuo) topluluk kuralları, para/hesap satışı yasağı, KVKK aydınlatma metni ve 5651 kapsamındaki şikayet/iletişim kanalları.",
 };
 
 export default function RulesPage() {
@@ -19,7 +19,7 @@ export default function RulesPage() {
               Topluluk Kuralları, KVKK ve 5651 İletişim
             </h1>
             <p className="mt-1 text-xs text-slate-400">
-              Son güncelleme: 26 Aralık 2026 • Para veya hesap ticareti yapılmaz.
+              RND (RealNightDuo) • Son güncelleme: 29 Aralık 2026 • Para veya hesap ticareti yapılmaz.
             </p>
           </div>
           <Link
@@ -34,8 +34,8 @@ export default function RulesPage() {
           <h2 className="text-base font-bold text-white">1. Topluluk Kuralları</h2>
           <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-300">
             <li>
-              Platform yalnızca oyun arkadaşı (LFG) bulma ve oda içi ön-sohbet amacı taşır;
-              hesap/boost/item satışı, takas veya site içi ödeme bulunmaz.
+              RND (RealNightDuo) yalnızca ücretsiz oyun arkadaşı bulma ve oda içi ön-sohbet amacı
+              taşır; hesap, boost veya item satışı, takas ya da site içi ödeme bulunmaz.
             </li>
             <li>
               Küfür, nefret söylemi, taciz, dolandırıcılık girişimi ve spam bağlantılar
@@ -63,9 +63,9 @@ export default function RulesPage() {
               numarası, telefon numarası veya üçüncü kişilere ait özel veriler girilmemelidir.
             </li>
             <li>
-              <strong>Saklama ve Kalıcılık:</strong> Beta aşamasında bazı sosyal/LED tercihleri
-              tarayıcı yerel depolamasında (`localStorage`) tutulur; veritabanı geçişinde
-              yalnızca zorunlu profil ve moderasyon kayıtları saklanır.
+              <strong>Saklama ve Kalıcılık:</strong> Bazı sosyal ve LED ambiyans tercihleri
+              tarayıcı yerel depolamasında (`localStorage`) tutulur; hesap, ilan ve oda
+              kayıtları Supabase altyapısında yönetilir.
             </li>
             <li>
               <strong>İlgili Kişi Hakları:</strong> KVKK m. 11 kapsamındaki erişim, düzeltme,
@@ -87,9 +87,9 @@ export default function RulesPage() {
           <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
             <div className="rounded-xl border border-white/[0.07] bg-[#171e2f] p-4 text-xs">
               <p className="font-semibold text-white">İçerik &amp; KVKK İletişim</p>
-              <p className="mt-1 text-slate-300">destek@lfg-platform.local</p>
+              <p className="mt-1 text-slate-300">destek@realnightduo.com</p>
               <p className="mt-1 text-slate-400">
-                Canlı yayında kendi alan adını ve kurumsal e-postanı tanımla.
+                Canlı alan adı: realnightduo.com
               </p>
             </div>
             <div className="rounded-xl border border-white/[0.07] bg-[#171e2f] p-4 text-xs">

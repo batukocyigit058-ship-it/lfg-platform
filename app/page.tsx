@@ -308,7 +308,6 @@ export default function HomePage() {
     return set;
   }, [dbParticipants, socialStore.rooms, sessionUserId]);
 
-  // Sosyal / Profil sekmesindeyken de aktif odanın mesajlarını canlı dinle
   const liveRoomIdForChat = activeRoom?.roomId ?? activeJoinedRoomId ?? null;
 
   useEffect(() => {
@@ -1181,7 +1180,6 @@ export default function HomePage() {
                 />
               </div>
 
-              {/* SAĞ SÜTUN: SADECE AKTİF ODA SOHBETİ (eski ODALAR bloğu kaldırıldı) */}
               <aside className="flex min-w-0 flex-col lg:col-span-4">
                 <div className="flex h-[540px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111724]">
                   <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#141b2b] px-4 py-3">
@@ -1416,7 +1414,7 @@ export default function HomePage() {
                                     className="h-full w-full object-contain p-1"
                                   />
                                 ) : (
-                                  meta?.badge || "LFG"
+                                  meta?.badge || "RND"
                                 )}
                               </div>
 
@@ -1634,15 +1632,43 @@ export default function HomePage() {
             </main>
           )}
 
-          <footer className="border-t border-white/[0.06] bg-[#0e1320]/90 px-6 py-3 text-xs text-slate-400">
+          <footer className="border-t border-white/[0.06] bg-[#0e1320]/90 px-6 py-3.5 text-xs text-slate-400">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span>LFG.TR • Para, hesap satışı veya takas yoktur.</span>
-              <Link
-                href="/kurallar"
-                className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
-              >
-                Kurallar, KVKK &amp; 5651
-              </Link>
+              <span>
+                RND (RealNightDuo) • Ücretsiz oyuncu eşleşmesi; para, hesap satışı veya takas yoktur.
+              </span>
+              <nav aria-label="Yasal ve kurumsal bağlantılar" className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <Link
+                  href="/hakkimizda"
+                  className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                >
+                  Hakkımızda
+                </Link>
+                <Link
+                  href="/kurallar"
+                  className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                >
+                  Kurallar &amp; 5651
+                </Link>
+                <Link
+                  href="/kvkk"
+                  className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                >
+                  KVKK
+                </Link>
+                <Link
+                  href="/gizlilik"
+                  className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                >
+                  Gizlilik Politikası
+                </Link>
+                <Link
+                  href="/iletisim"
+                  className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                >
+                  İletişim
+                </Link>
+              </nav>
             </div>
           </footer>
         </div>
