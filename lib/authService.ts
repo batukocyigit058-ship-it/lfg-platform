@@ -2,6 +2,14 @@ import { supabase } from "./supabaseClient";
 
 const GMAIL_REGEX = /^[a-z0-9._%+-]+@gmail\.com$/i;
 
+export interface PublicProfileRow {
+  id: string;
+  handle: string;
+  display_name: string;
+  avatar_url?: string | null;
+  bio?: string | null;
+}
+
 export function validateGmailAddress(email: string): string | null {
   const clean = email.trim().toLowerCase();
   if (!GMAIL_REGEX.test(clean)) {
@@ -109,15 +117,21 @@ export async function signInAndSyncProfile(email: string, password: string) {
       typeof user.user_metadata?.display_name === "string"
         ? user.user_metadata.display_name.trim()
         : metaHandle;
+    const metaAvatar =
+      typeof user.user_metadata?.avatar_url === "string"
+        ? user.user_metadata.avatar_url.trim()
+        : undefined;
 
-    const { error: profileError } = await supabase.from("profiles").upsert(
-      {
-        id: user.id,
-        handle: metaHandle,
-        display_name: metaDisplay,
-      },
-      { onConflict: "id" }
-    );
+    const payload: Record<string, string> = {
+      id: user.id,
+      handle: metaHandle,
+      display_name: metaDisplay,
+    };
+    if (metaAvatar) payload.avatar_url = metaAvatar;
+
+    const { error: profileError } = await supabase
+      .from("profiles")
+      .upsert(payload, { onConflict: "id" });
 
     if (profileError) {
       return { data, error: profileError };
@@ -125,6 +139,16 @@ export async function signInAndSyncProfile(email: string, password: string) {
   }
 
   return { data, error: null };
+}
+
+export async function fetchProfilesDirectory(limit = 50): Promise<PublicProfileRow[]> {
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, handle, display_name")
+    .limit(limit);
+
+  if (error || !Array.isArray(data)) return [];
+  return data as PublicProfileRow[];
 }
 
 export async function requestPasswordReset(email: string) {

@@ -1,4 +1,5 @@
 import { validateLfgText } from "@/lib/moderation";
+import { supabase } from "@/lib/supabaseClient";
 import type {
   FriendshipState,
   SocialFeedPost,
@@ -103,6 +104,54 @@ export function isFollowingUser(
   targetUserId: string
 ): boolean {
   return store.followingIds.includes(targetUserId);
+}
+
+/**
+ * Supabase `follows` tablosundan kullanıcının takip ettiği ID'leri çeker.
+ * Tablo veya RLS henüz hazır değilse hata fırlatmadan boş dizi döner.
+ */
+export async function fetchFollowingUserIds(userId: string): Promise<string[]> {
+  if (!userId) return [];
+  const { data, error } = await supabase
+    .from("follows")
+    .select("following_id")
+    .eq("follower_id", userId);
+
+  if (error || !Array.isArray(data)) return [];
+  return data
+    .map((row) => (row as { following_id?: string }).following_id)
+    .filter((id): id is string => Boolean(id));
+}
+
+/**
+ * Takip / takipten çıkma durumunu Supabase `follows` tablosuna yazar.
+ */
+export async function syncFollowToSupabase(params: {
+  followerId: string;
+  followingId: string;
+  follow: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { followerId, followingId, follow } = params;
+  if (!followerId || !followingId || followerId === followingId) {
+    return { ok: false, error: "Geçersiz takip hedefi." };
+  }
+
+  if (follow) {
+    const { error } = await supabase
+      .from("follows")
+      .upsert(
+        { follower_id: followerId, following_id: followingId },
+        { onConflict: "follower_id,following_id" }
+      );
+    return error ? { ok: false, error: error.message } : { ok: true };
+  }
+
+  const { error } = await supabase
+    .from("follows")
+    .delete()
+    .eq("follower_id", followerId)
+    .eq("following_id", followingId);
+  return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 /**

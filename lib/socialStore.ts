@@ -17,6 +17,16 @@ import type {
 
 export type SocialAction =
   | {
+      type: "HYDRATE_USERS";
+      profiles: Array<{
+        id: string;
+        handle: string;
+        display_name: string;
+        avatar_url?: string | null;
+        bio?: string | null;
+      }>;
+    }
+  | {
       type: "REGISTER_USER";
       userId?: string;
       displayName: string;
@@ -106,6 +116,67 @@ export function socialReducer(
   const meId = state.currentUserId;
 
   switch (action.type) {
+    case "HYDRATE_USERS": {
+      if (!Array.isArray(action.profiles) || action.profiles.length === 0) {
+        return state;
+      }
+
+      const nextUsers: Record<string, UserProfile> = { ...state.users };
+      let changed = false;
+
+      for (const row of action.profiles) {
+        const cleanId = row.id?.trim();
+        const cleanHandle = (row.handle || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9_]/g, "");
+        if (!cleanId || !cleanHandle) continue;
+
+        const displayName = (row.display_name || cleanHandle).trim();
+        const existing = nextUsers[cleanId];
+
+        if (existing) {
+          const mergedAvatar = row.avatar_url?.trim() || existing.avatarUrl;
+          const mergedBio = row.bio?.trim() ?? existing.bio;
+          if (
+            existing.handle !== cleanHandle ||
+            existing.displayName !== displayName ||
+            existing.avatarUrl !== mergedAvatar ||
+            existing.bio !== mergedBio
+          ) {
+            nextUsers[cleanId] = {
+              ...existing,
+              handle: cleanHandle,
+              displayName,
+              avatarUrl: mergedAvatar,
+              bio: mergedBio,
+            };
+            changed = true;
+          }
+        } else {
+          nextUsers[cleanId] = {
+            id: cleanId,
+            handle: cleanHandle,
+            displayName,
+            avatarUrl: row.avatar_url?.trim() || "/avatars/avatar-1.png",
+            bio: row.bio?.trim() || "",
+            city: "",
+            favoriteGames: ["valorant"],
+            primaryRankByGame: {},
+            status: "online",
+            followersCount: 0,
+            followingCount: 0,
+            friendsCount: 0,
+            trustScore: 100,
+            createdAt: new Date().toISOString(),
+          };
+          changed = true;
+        }
+      }
+
+      return changed ? { ...state, users: nextUsers } : state;
+    }
+
     case "RESET_SOCIAL_STORE":
       return {
         ...createInitialSocialSnapshot(),

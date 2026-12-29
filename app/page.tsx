@@ -7,12 +7,17 @@ import HomeSeoIntro from "@/components/HomeSeoIntro";
 import { LfgSidebar, type SidebarGameItem } from "@/components/LfgSidebar";
 import { SocialHubSection } from "@/components/SocialHubSection";
 import { supabase } from "@/lib/supabaseClient";
-import { signOutUser } from "@/lib/authService";
+import { fetchProfilesDirectory, signOutUser } from "@/lib/authService";
 import {
   clearSocialSnapshot,
   loadSocialSnapshot,
   saveSocialSnapshot,
 } from "@/lib/socialPersistence";
+import {
+  fetchFollowingUserIds,
+  isFollowingUser,
+  syncFollowToSupabase,
+} from "@/lib/socialHelpers";
 import { socialReducer } from "@/lib/socialStore";
 import type { GameSlug, MainTab } from "@/types/social";
 
@@ -198,6 +203,8 @@ export default function HomePage() {
   const [selectedGame, setSelectedGame] = useState("Tümü");
   const [activeChip, setActiveChip] = useState<string>("Tümü");
   const [searchQuery, setSearchQuery] = useState("");
+  const [userSearchQuery, setUserSearchQuery] = useState("");
+  const [followNotice, setFollowNotice] = useState<string | null>(null);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
@@ -222,8 +229,9 @@ export default function HomePage() {
     undefined,
     loadSocialSnapshot
   );
-  const [activeSection, setActiveSection] = useState<"ilanlar" | "sosyal">("ilanlar");
+  const [activeSection, setActiveSection] = useState<"ilanlar" | "sosyal" | "kullanici_ara">("ilanlar");
   const [socialTab, setSocialTab] = useState<MainTab>("kesfet");
+  const [viewedUserId, setViewedUserId] = useState<string | null>(null);
   const [socialHydrated, setSocialHydrated] = useState(false);
   const [isHeaderNotifOpen, setIsHeaderNotifOpen] = useState(false);
 
@@ -284,6 +292,65 @@ export default function HomePage() {
   const notifications = socialStore.notifications ?? [];
   const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
 
+  const syncProfilesDirectory = useCallback(async () => {
+    const rows = await fetchProfilesDirectory(100);
+    if (rows.length > 0) {
+      dispatchSocial({ type: "HYDRATE_USERS", profiles: rows });
+    }
+  }, []);
+
+  const openUserProfile = useCallback(
+    (targetUserId: string) => {
+      if (!targetUserId) return;
+      setActiveRoom(null);
+      setActiveSection("sosyal");
+      setSocialTab("profil");
+      setViewedUserId(targetUserId === sessionUserId ? null : targetUserId);
+    },
+    [sessionUserId]
+  );
+
+  const handleToggleFollowPersisted = useCallback(
+    async (targetUserId: string) => {
+      if (!sessionUserId) {
+        setIsAuthModalOpen(true);
+        return;
+      }
+      if (targetUserId === sessionUserId) return;
+
+      const currentlyFollowing = socialStore.followingIds.includes(targetUserId);
+      const nextFollow = !currentlyFollowing;
+
+      dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId });
+      setFollowNotice(null);
+
+      const res = await syncFollowToSupabase({
+        followerId: sessionUserId,
+        followingId: targetUserId,
+        follow: nextFollow,
+      });
+
+      if (!res.ok && res.error) {
+        setFollowNotice(`Yerel takip güncellendi (follows tablosu: ${res.error})`);
+      }
+    },
+    [sessionUserId, socialStore.followingIds]
+  );
+
+  const searchedUsers = useMemo(() => {
+    const q = userSearchQuery.trim().toLowerCase().replace(/^@/, "");
+    return Object.values(socialStore.users).filter((u) => {
+      if (u.id === sessionUserId || socialStore.blockedUserIds.includes(u.id)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        u.handle.toLowerCase().includes(q) ||
+        u.displayName.toLowerCase().includes(q)
+      );
+    });
+  }, [sessionUserId, socialStore.blockedUserIds, socialStore.users, userSearchQuery]);
+
   const getAccessToken = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
     return data.session?.access_token ?? null;
@@ -293,6 +360,7 @@ export default function HomePage() {
     await signOutUser();
     setAuthUser(null);
     setActiveRoom(null);
+    setViewedUserId(null);
     setIsAvatarModalOpen(false);
     setIsHeaderNotifOpen(false);
     clearSocialSnapshot();
@@ -465,7 +533,8 @@ export default function HomePage() {
 
   useEffect(() => {
     setSocialHydrated(true);
-  }, []);
+    void syncProfilesDirectory();
+  }, [syncProfilesDirectory]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -513,14 +582,24 @@ export default function HomePage() {
       void fetchPosts(true);
       if (sessionUserId) {
         void loadRoomParticipants();
+        void syncProfilesDirectory();
       }
     }, 5000);
     return () => window.clearInterval(interval);
-  }, [fetchPosts, loadRoomParticipants, sessionUserId]);
+  }, [fetchPosts, loadRoomParticipants, sessionUserId, syncProfilesDirectory]);
 
   useEffect(() => {
     if (!sessionUserId) return;
     void loadRoomParticipants();
+    void syncProfilesDirectory();
+    void fetchFollowingUserIds(sessionUserId).then((ids) => {
+      if (ids.length === 0) return;
+      for (const targetId of ids) {
+        if (!socialStore.followingIds.includes(targetId)) {
+          dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId: targetId });
+        }
+      }
+    });
 
     const channel = supabase
       .channel("room_participants_live")
@@ -537,7 +616,7 @@ export default function HomePage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [fetchPosts, loadRoomParticipants, sessionUserId]);
+  }, [fetchPosts, loadRoomParticipants, sessionUserId, syncProfilesDirectory]);
 
   useEffect(() => {
     if (!liveRoomIdForChat) {
@@ -649,6 +728,7 @@ export default function HomePage() {
         favoriteGames: ["valorant"],
       });
       dispatchSocial({ type: "SWITCH_USER", userId: user.id });
+      void syncProfilesDirectory();
     };
 
     supabase.auth.getSession().then(({ data }) => {
@@ -669,7 +749,7 @@ export default function HomePage() {
       active = false;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [syncProfilesDirectory]);
 
   useEffect(() => {
     if (!socialHydrated || !sessionUserId) return;
@@ -1143,9 +1223,13 @@ export default function HomePage() {
                     isMine ? "self-end items-end" : "self-start items-start"
                   }`}
                 >
-                  <span className="mb-1 px-1 text-[11px] text-slate-400">
+                  <button
+                    type="button"
+                    onClick={() => openUserProfile(msg.user_id)}
+                    className="mb-1 px-1 text-[11px] text-slate-400 underline-offset-2 hover:text-white hover:underline"
+                  >
                     {msg.author_name || "Oyuncu"}
-                  </span>
+                  </button>
                   <div
                     className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                       isMine
@@ -1230,7 +1314,9 @@ export default function HomePage() {
             <div className="flex h-full w-full flex-wrap items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
               <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
                 <h1 className="whitespace-nowrap text-sm font-bold tracking-tight text-white sm:text-lg">
-                  {activeSection === "sosyal"
+                  {activeSection === "kullanici_ara"
+                    ? "Kullanıcı Ara"
+                    : activeSection === "sosyal"
                     ? socialTab === "profil"
                       ? "Profil"
                       : "Sosyal"
@@ -1268,6 +1354,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => {
+                      setViewedUserId(null);
                       setActiveSection("sosyal");
                       setSocialTab("profil");
                     }}
@@ -1278,6 +1365,20 @@ export default function HomePage() {
                     }`}
                   >
                     Profil
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void syncProfilesDirectory();
+                      setActiveSection("kullanici_ara");
+                    }}
+                    className={`shrink-0 rounded-lg px-2.5 py-1 font-medium transition sm:px-3 ${
+                      activeSection === "kullanici_ara"
+                        ? "bg-[#6d4aff] text-white"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    Kullanıcı Ara
                   </button>
                   {activeJoinedRoomId && (
                     <button
@@ -1457,15 +1558,121 @@ export default function HomePage() {
             </div>
           </header>
 
-          {activeSection === "sosyal" ? (
+          {activeSection === "kullanici_ara" ? (
+            <main className="mx-auto w-full max-w-4xl flex-1 space-y-4 px-4 py-6 sm:px-6">
+              <section className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#111724] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-white">Kullanıcı Ara</h2>
+                    <p className="text-xs text-slate-400">
+                      @kullanıcıadı veya görünen ad yaz; sonuçlar aşağıda profil fotoğrafıyla aksın.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void syncProfilesDirectory()}
+                    className="rounded-xl border border-white/10 bg-[#182033] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-white/25 hover:text-white"
+                  >
+                    Yenile
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                    🔍
+                  </span>
+                  <input
+                    type="text"
+                    value={userSearchQuery}
+                    onChange={(e) => setUserSearchQuery(e.target.value)}
+                    placeholder="@kullaniciadi veya isim ara..."
+                    className="w-full rounded-xl border border-white/10 bg-[#0d121d] py-2.5 pl-10 pr-4 text-sm text-white placeholder-slate-500 outline-none focus:border-[#6d4aff]"
+                  />
+                </div>
+
+                {followNotice && (
+                  <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                    {followNotice}
+                  </div>
+                )}
+
+                {searchedUsers.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-white/10 bg-[#0e1320] p-8 text-center text-xs text-slate-400">
+                    Aramana uygun kullanıcı bulunamadı.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {searchedUsers.map((user) => {
+                      const following = isFollowingUser(socialStore, user.id);
+                      return (
+                        <div
+                          key={user.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#161e30] p-3.5 transition hover:border-[#6d4aff]/50"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openUserProfile(user.id)}
+                            className="flex min-w-0 items-center gap-3 text-left"
+                          >
+                            <img
+                              src={user.avatarUrl || PRESET_AVATARS[0]}
+                              alt={user.displayName}
+                              className="h-12 w-12 shrink-0 rounded-full border border-white/15 object-cover ring-2 ring-[#6d4aff]/40"
+                              onError={(e) => {
+                                e.currentTarget.src = PRESET_AVATARS[0];
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-white hover:underline">
+                                {user.displayName}
+                              </p>
+                              <p className="truncate text-xs text-slate-400">
+                                @{user.handle}
+                              </p>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openUserProfile(user.id)}
+                              className="rounded-lg border border-white/10 bg-[#0e1320] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-white/25 hover:text-white"
+                            >
+                              Profili Gör
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleFollowPersisted(user.id)}
+                              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                                following
+                                  ? "border border-sky-500/40 bg-sky-500/15 text-sky-300"
+                                  : "bg-[#6d4aff] text-white hover:bg-[#7b5cff]"
+                              }`}
+                            >
+                              {following ? "Takip Ediliyor" : "Takip Et"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </main>
+          ) : activeSection === "sosyal" ? (
             <main className="grid min-w-0 flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
               <div className="min-w-0 space-y-4 lg:col-span-8">
                 <SocialHubSection
                   store={socialStore}
                   activeTab={socialTab}
-                  onChangeTab={setSocialTab}
+                  onChangeTab={(tab) => {
+                    if (tab !== "profil") setViewedUserId(null);
+                    setSocialTab(tab);
+                  }}
                   selectedGame={selectedSocialGame}
                   currentUserAvatar={currentAvatarUrl}
+                  viewedUserId={viewedUserId}
+                  onClearViewedUser={() => setViewedUserId(null)}
                   onOpenEditProfile={() => {
                     if (!currentUser) {
                       setIsAuthModalOpen(true);
@@ -1515,9 +1722,9 @@ export default function HomePage() {
                       action,
                     })
                   }
-                  onToggleFollow={(targetUserId) =>
-                    dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId })
-                  }
+                  onToggleFollow={(targetUserId) => {
+                    void handleToggleFollowPersisted(targetUserId);
+                  }}
                   onToggleBlock={(targetUserId) =>
                     dispatchSocial({ type: "TOGGLE_BLOCK", targetUserId })
                   }
@@ -1618,7 +1825,13 @@ export default function HomePage() {
                             }`}
                           >
                             <div className="mb-0.5 flex items-center gap-1.5 px-1 text-[10px] text-slate-400">
-                              <span>{msg.author_name || "Oyuncu"}</span>
+                              <button
+                                type="button"
+                                onClick={() => openUserProfile(msg.user_id)}
+                                className="underline-offset-2 hover:text-white hover:underline"
+                              >
+                                {msg.author_name || "Oyuncu"}
+                              </button>
                               {timeStr && <span>{timeStr}</span>}
                             </div>
                             <div

@@ -24,6 +24,8 @@ interface SocialHubSectionProps {
   onChangeTab: (tab: MainTab) => void;
   selectedGame: GameSlug | "all";
   currentUserAvatar?: string | null;
+  viewedUserId?: string | null;
+  onClearViewedUser?: () => void;
   onOpenEditProfile?: () => void;
   onOpenCreatePost?: () => void;
   onCreateFeedPost?: (payload: {
@@ -115,6 +117,8 @@ export function SocialHubSection({
   onChangeTab,
   selectedGame,
   currentUserAvatar,
+  viewedUserId,
+  onClearViewedUser,
   onOpenEditProfile,
   onOpenCreatePost,
   onCreateFeedPost,
@@ -133,8 +137,31 @@ export function SocialHubSection({
   onResolveReport,
 }: SocialHubSectionProps) {
   const me = store.currentUserId ? store.users[store.currentUserId] : undefined;
-  const otherUsers = Object.values(store.users).filter(
-    (u) => u.id !== store.currentUserId && !store.blockedUserIds.includes(u.id)
+  const [playerSearch, setPlayerSearch] = useState("");
+
+  const otherUsers = useMemo(() => {
+    const q = playerSearch.trim().toLowerCase().replace(/^@/, "");
+    return Object.values(store.users).filter((u) => {
+      if (u.id === store.currentUserId || store.blockedUserIds.includes(u.id)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        u.handle.toLowerCase().includes(q) ||
+        u.displayName.toLowerCase().includes(q)
+      );
+    });
+  }, [playerSearch, store.blockedUserIds, store.currentUserId, store.users]);
+
+  const profileTarget = useMemo(() => {
+    if (viewedUserId && store.users[viewedUserId]) {
+      return store.users[viewedUserId];
+    }
+    return me;
+  }, [me, store.users, viewedUserId]);
+
+  const isViewingOwnProfile = Boolean(
+    me && profileTarget && me.id === profileTarget.id
   );
 
   const [liveAvatarUrl, setLiveAvatarUrl] = useState<string | null>(
@@ -179,6 +206,10 @@ export function SocialHubSection({
 
   const effectiveMyAvatar =
     currentUserAvatar || liveAvatarUrl || me?.avatarUrl || DEFAULT_AVATAR;
+
+  const profileAvatar = isViewingOwnProfile
+    ? effectiveMyAvatar
+    : profileTarget?.avatarUrl || DEFAULT_AVATAR;
 
   const [requestNotes, setRequestNotes] = useState<Record<string, string>>({});
   const [requestErrors, setRequestErrors] = useState<Record<string, string>>({});
@@ -255,10 +286,10 @@ export function SocialHubSection({
     });
   }, [feedPosts, me?.favoriteGames, selectedGame, store.blockedUserIds, store.followingIds]);
 
-  const myFeedPosts = useMemo(() => {
-    if (!me) return [];
-    return feedPosts.filter((p) => p.authorId === me.id);
-  }, [feedPosts, me]);
+  const profileFeedPosts = useMemo(() => {
+    if (!profileTarget) return [];
+    return feedPosts.filter((p) => p.authorId === profileTarget.id);
+  }, [feedPosts, profileTarget]);
 
   useEffect(() => {
     if (activeTab !== "kesfet" || !onRecordFeedDwell || rankedDiscoveryPosts.length === 0) {
@@ -276,6 +307,7 @@ export function SocialHubSection({
   }, [activeTab, onRecordFeedDwell, rankedDiscoveryPosts]);
 
   function openCreatePostModal() {
+    if (!me) return;
     if (onOpenCreatePost) {
       onOpenCreatePost();
     }
@@ -481,6 +513,182 @@ export function SocialHubSection({
 
       {activeTab === "kesfet" && (
         <div className="space-y-4">
+          <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Oyuncu Ara &amp; Bağlan
+                </h2>
+                <p className="text-[11px] text-zinc-400">
+                  Kullanıcı adı (@handle) veya görünen ad ile kayıtlı oyuncuları bul
+                </p>
+              </div>
+              <input
+                type="text"
+                value={playerSearch}
+                onChange={(e) => setPlayerSearch(e.target.value)}
+                placeholder="@kullaniciadi veya isim ara..."
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-[#6d4aff] focus:outline-none sm:w-64"
+              />
+            </div>
+
+            {otherUsers.length === 0 ? (
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
+                Aramana uygun kayıtlı oyuncu bulunamadı.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {otherUsers.map((user) => {
+                  const state = getFriendshipState(store, user.id);
+                  const following = isFollowingUser(store, user.id);
+                  const primaryGame =
+                    selectedGame !== "all"
+                      ? selectedGame
+                      : user.favoriteGames[0] ?? "valorant";
+
+                  return (
+                    <article
+                      key={user.id}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3.5"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <img
+                              src={user.avatarUrl || DEFAULT_AVATAR}
+                              alt={user.displayName}
+                              className="h-10 w-10 rounded-xl border border-zinc-700 object-cover"
+                              onError={(e) => {
+                                e.currentTarget.src = DEFAULT_AVATAR;
+                              }}
+                            />
+                            <div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-sm font-semibold text-white">
+                                  {user.displayName}
+                                </span>
+                                <span
+                                  className={`h-2 w-2 rounded-full ${STATUS_DOT[user.status]}`}
+                                  title={STATUS_LABEL[user.status]}
+                                />
+                              </div>
+                              <p className="text-[11px] text-zinc-400">
+                                @{user.handle} • Güven %{user.trustScore}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300">
+                            {STATUS_LABEL[user.status]}
+                          </span>
+                        </div>
+
+                        {user.bio && (
+                          <p className="text-xs leading-relaxed text-zinc-300">
+                            {user.bio}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-2 border-t border-zinc-800/80 pt-2.5">
+                        {state === "none" && (
+                          <>
+                            <input
+                              type="text"
+                              value={requestNotes[user.id] ?? ""}
+                              onChange={(e) =>
+                                setRequestNotes((prev) => ({
+                                  ...prev,
+                                  [user.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Kısa istek notu (opsiyonel)..."
+                              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none"
+                            />
+                            {requestErrors[user.id] && (
+                              <p className="text-[11px] text-red-400">
+                                {requestErrors[user.id]}
+                              </p>
+                            )}
+                          </>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onToggleFollow(user.id)}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                              following
+                                ? "border border-sky-500/40 bg-sky-500/15 text-sky-300"
+                                : "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                            }`}
+                          >
+                            {following ? "Takip Ediliyor" : "Takip Et"}
+                          </button>
+
+                          {state === "friends" && (
+                            <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+                              Arkadaş ✓
+                            </span>
+                          )}
+                          {state === "outgoing_pending" && (
+                            <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300">
+                              İstek Gönderildi
+                            </span>
+                          )}
+                          {state === "incoming_pending" && (
+                            <button
+                              type="button"
+                              onClick={() => onChangeTab("sosyal")}
+                              className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950"
+                            >
+                              İsteği İncele
+                            </button>
+                          )}
+                          {state === "none" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRequestSubmit(user.id, primaryGame)
+                              }
+                              className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200"
+                            >
+                              Arkadaş Ekle
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportReason("harassment");
+                              setReportNote("");
+                              setReportTarget({
+                                targetUserId: user.id,
+                                targetType: "user",
+                                targetId: user.id,
+                                label: `${user.displayName} (@${user.handle})`,
+                              });
+                            }}
+                            className="rounded-lg px-2 py-1 text-[11px] text-amber-300/85 hover:text-amber-200"
+                          >
+                            Şikayet Et
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onToggleBlock(user.id)}
+                            className="ml-auto rounded-lg px-2 py-1 text-[11px] text-zinc-500 hover:text-red-300"
+                          >
+                            Engelle
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
           <section className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -683,190 +891,6 @@ export function SocialHubSection({
               </div>
             )}
           </section>
-
-          <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">
-                Aktif Oyuncular &amp; Hızlı Bağlantı
-              </h2>
-              <span className="text-xs text-zinc-400">
-                Önce odaya gir, uyum tutarsa ekle
-              </span>
-            </div>
-
-            {otherUsers.length === 0 ? (
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
-                Şu an keşfedilecek başka oyuncu kaydı bulunmuyor.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {otherUsers.map((user) => {
-                  const state = getFriendshipState(store, user.id);
-                  const following = isFollowingUser(store, user.id);
-                  const primaryGame =
-                    selectedGame !== "all"
-                      ? selectedGame
-                      : user.favoriteGames[0] ?? "valorant";
-
-                  return (
-                    <article
-                      key={user.id}
-                      className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3.5"
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            {user.avatarUrl ? (
-                              <img
-                                src={user.avatarUrl}
-                                alt={user.displayName}
-                                className="h-10 w-10 rounded-xl border border-zinc-700 object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 text-xs font-bold text-zinc-200">
-                                {user.displayName.slice(0, 2).toUpperCase()}
-                              </div>
-                            )}
-                            <div>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-sm font-semibold text-white">
-                                  {user.displayName}
-                                </span>
-                                <span
-                                  className={`h-2 w-2 rounded-full ${STATUS_DOT[user.status]}`}
-                                  title={STATUS_LABEL[user.status]}
-                                />
-                              </div>
-                              <p className="text-[11px] text-zinc-400">
-                                @{user.handle} • Güven %{user.trustScore}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300">
-                            {STATUS_LABEL[user.status]}
-                          </span>
-                        </div>
-
-                        {user.bio && (
-                          <p className="text-xs leading-relaxed text-zinc-300">
-                            {user.bio}
-                          </p>
-                        )}
-
-                        <div className="flex flex-wrap gap-1">
-                          {user.favoriteGames.map((g) => (
-                            <span
-                              key={g}
-                              className="rounded-full border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-300"
-                            >
-                              {GAME_LABELS[g]}
-                              {user.primaryRankByGame[g]
-                                ? ` • ${user.primaryRankByGame[g]}`
-                                : ""}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="space-y-2 border-t border-zinc-800/80 pt-2.5">
-                        {state === "none" && (
-                          <>
-                            <input
-                              type="text"
-                              value={requestNotes[user.id] ?? ""}
-                              onChange={(e) =>
-                                setRequestNotes((prev) => ({
-                                  ...prev,
-                                  [user.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="Kısa istek notu (opsiyonel)..."
-                              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none"
-                            />
-                            {requestErrors[user.id] && (
-                              <p className="text-[11px] text-red-400">
-                                {requestErrors[user.id]}
-                              </p>
-                            )}
-                          </>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onToggleFollow(user.id)}
-                            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                              following
-                                ? "border border-sky-500/40 bg-sky-500/15 text-sky-300"
-                                : "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
-                            }`}
-                          >
-                            {following ? "Takip Ediliyor" : "Takip Et"}
-                          </button>
-
-                          {state === "friends" && (
-                            <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
-                              Arkadaş ✓
-                            </span>
-                          )}
-                          {state === "outgoing_pending" && (
-                            <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300">
-                              İstek Gönderildi
-                            </span>
-                          )}
-                          {state === "incoming_pending" && (
-                            <button
-                              type="button"
-                              onClick={() => onChangeTab("sosyal")}
-                              className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950"
-                            >
-                              İsteği İncele
-                            </button>
-                          )}
-                          {state === "none" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleRequestSubmit(user.id, primaryGame)
-                              }
-                              className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200"
-                            >
-                              Arkadaş Ekle
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReportReason("harassment");
-                              setReportNote("");
-                              setReportTarget({
-                                targetUserId: user.id,
-                                targetType: "user",
-                                targetId: user.id,
-                                label: `${user.displayName} (@${user.handle})`,
-                              });
-                            }}
-                            className="rounded-lg px-2 py-1 text-[11px] text-amber-300/85 hover:text-amber-200"
-                          >
-                            Şikayet Et
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => onToggleBlock(user.id)}
-                            className="ml-auto rounded-lg px-2 py-1 text-[11px] text-zinc-500 hover:text-red-300"
-                          >
-                            Engelle
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
         </div>
       )}
 
@@ -1004,9 +1028,9 @@ export function SocialHubSection({
 
       {activeTab === "profil" && (
         <div className="space-y-6">
-          {!me ? (
+          {!profileTarget ? (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-6 text-center text-xs text-zinc-400">
-              Profil bilgilerini görüntülemek ve düzenlemek için giriş yapmalısın.
+              Profil bilgilerini görüntülemek için giriş yapmalısın.
             </section>
           ) : (
             <>
@@ -1014,8 +1038,8 @@ export function SocialHubSection({
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
                     <img
-                      src={effectiveMyAvatar}
-                      alt={me.displayName}
+                      src={profileAvatar}
+                      alt={profileTarget.displayName}
                       className="h-16 w-16 rounded-2xl border border-white/15 object-cover ring-2 ring-[#6d4aff]/70"
                       onError={(e) => {
                         e.currentTarget.src = DEFAULT_AVATAR;
@@ -1024,57 +1048,97 @@ export function SocialHubSection({
                     <div>
                       <div className="flex items-center gap-2">
                         <h2 className="text-base font-bold text-white">
-                          {me.displayName}
+                          {profileTarget.displayName}
                         </h2>
-                        <span className="text-xs text-slate-400">@{me.handle}</span>
+                        <span className="text-xs text-slate-400">
+                          @{profileTarget.handle}
+                        </span>
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-slate-300">
                         <span>
-                          <strong className="text-white">{myFeedPosts.length}</strong> Paylaşım
+                          <strong className="text-white">{profileFeedPosts.length}</strong> Paylaşım
                         </span>
                         <span>
-                          <strong className="text-white">{store.followerIds.length}</strong> Takipçi
+                          <strong className="text-white">
+                            {isViewingOwnProfile ? store.followerIds.length : profileTarget.followersCount}
+                          </strong>{" "}
+                          Takipçi
                         </span>
                         <span>
-                          <strong className="text-white">{store.followingIds.length}</strong> Takip
+                          <strong className="text-white">
+                            {isViewingOwnProfile ? store.followingIds.length : profileTarget.followingCount}
+                          </strong>{" "}
+                          Takip
                         </span>
                         <span>
-                          <strong className="text-white">{store.friendIds.length}</strong> Arkadaş
+                          <strong className="text-white">
+                            {isViewingOwnProfile ? store.friendIds.length : profileTarget.friendsCount}
+                          </strong>{" "}
+                          Arkadaş
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={openCreatePostModal}
-                      className="rounded-xl bg-[#6d4aff] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#7b5cff]"
-                    >
-                      + Paylaşım Yap
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onOpenEditProfile) {
-                          onOpenEditProfile();
-                        } else {
-                          setBioDraft(me.bio ?? "");
-                          setBioError(null);
-                          setBioSaved(false);
-                          setIsEditModalOpen(true);
-                        }
-                      }}
-                      className="rounded-xl border border-white/15 bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/[0.1]"
-                    >
-                      Profili Düzenle
-                    </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isViewingOwnProfile ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={openCreatePostModal}
+                          className="rounded-xl bg-[#6d4aff] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#7b5cff]"
+                        >
+                          + Paylaşım Yap
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onOpenEditProfile) {
+                              onOpenEditProfile();
+                            } else {
+                              setBioDraft(profileTarget.bio ?? "");
+                              setBioError(null);
+                              setBioSaved(false);
+                              setIsEditModalOpen(true);
+                            }
+                          }}
+                          className="rounded-xl border border-white/15 bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/[0.1]"
+                        >
+                          Profili Düzenle
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onToggleFollow(profileTarget.id)}
+                          className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                            isFollowingUser(store, profileTarget.id)
+                              ? "border border-sky-500/40 bg-sky-500/15 text-sky-300"
+                              : "bg-[#6d4aff] text-white hover:bg-[#7b5cff]"
+                          }`}
+                        >
+                          {isFollowingUser(store, profileTarget.id)
+                            ? "Takip Ediliyor"
+                            : "Takip Et"}
+                        </button>
+                        {onClearViewedUser && (
+                          <button
+                            type="button"
+                            onClick={onClearViewedUser}
+                            className="rounded-xl border border-white/15 bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/[0.1]"
+                          >
+                            Kendi Profilime Dön
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {me.bio && (
+                {profileTarget.bio && (
                   <p className="mt-3.5 border-t border-white/[0.08] pt-3 text-xs leading-relaxed text-slate-300">
-                    {me.bio}
+                    {profileTarget.bio}
                   </p>
                 )}
               </section>
@@ -1082,17 +1146,17 @@ export function SocialHubSection({
               <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                    Paylaşımlarım ({myFeedPosts.length})
+                    {isViewingOwnProfile ? "Paylaşımlarım" : "Paylaşımlar"} ({profileFeedPosts.length})
                   </h3>
                 </div>
 
-                {myFeedPosts.length === 0 ? (
+                {profileFeedPosts.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-900/40 p-8 text-center text-xs text-zinc-500">
-                    Henüz paylaşım yapmadın.
+                    Henüz paylaşım yok.
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {myFeedPosts.map((post) => (
+                    {profileFeedPosts.map((post) => (
                       <article
                         key={post.id}
                         onClick={() => setLikesModalPost(post)}
@@ -1134,93 +1198,95 @@ export function SocialHubSection({
                 )}
               </section>
 
-              <section className="space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                    Moderasyon &amp; Şikayet Kayıtları ({reports.length})
-                  </h3>
-                  <span className="text-[11px] text-zinc-500">
-                    Uyar / Kaldır / Reddet
-                  </span>
-                </div>
-
-                {reports.length === 0 ? (
-                  <p className="text-xs text-zinc-500">
-                    Henüz şikayet kaydı bulunmuyor.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {reports.map((rep) => {
-                      const targetUser = store.users[rep.targetUserId];
-                      const reportRoomId = (rep as { roomId?: string }).roomId;
-                      return (
-                        <div
-                          key={rep.id}
-                          className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 text-xs"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-semibold text-white">
-                              {targetUser?.displayName ?? rep.targetUserId} •{" "}
-                              <span className="font-normal text-amber-300">
-                                {REPORT_REASON_LABEL[rep.reason]}
-                              </span>
-                            </span>
-                            <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-200">
-                              {REPORT_STATUS_LABEL[rep.status]}
-                            </span>
-                          </div>
-                          {rep.note && (
-                            <p className="text-[11px] text-zinc-400">{rep.note}</p>
-                          )}
-                          {rep.status === "pending" && onResolveReport && (
-                            <div className="flex flex-wrap gap-2 pt-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onResolveReport({
-                                    reportId: rep.id,
-                                    resolution: "warned",
-                                    roomId: reportRoomId,
-                                  })
-                                }
-                                className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
-                              >
-                                Uyar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onResolveReport({
-                                    reportId: rep.id,
-                                    resolution: "removed",
-                                    roomId: reportRoomId,
-                                  })
-                                }
-                                className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25"
-                              >
-                                İçeriği Kaldır
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onResolveReport({
-                                    reportId: rep.id,
-                                    resolution: "dismissed",
-                                    roomId: reportRoomId,
-                                  })
-                                }
-                                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
-                              >
-                                Reddet
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+              {isViewingOwnProfile && (
+                <section className="space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                      Moderasyon &amp; Şikayet Kayıtları ({reports.length})
+                    </h3>
+                    <span className="text-[11px] text-zinc-500">
+                      Uyar / Kaldır / Reddet
+                    </span>
                   </div>
-                )}
-              </section>
+
+                  {reports.length === 0 ? (
+                    <p className="text-xs text-zinc-500">
+                      Henüz şikayet kaydı bulunmuyor.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {reports.map((rep) => {
+                        const targetUser = store.users[rep.targetUserId];
+                        const reportRoomId = (rep as { roomId?: string }).roomId;
+                        return (
+                          <div
+                            key={rep.id}
+                            className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-white">
+                                {targetUser?.displayName ?? rep.targetUserId} •{" "}
+                                <span className="font-normal text-amber-300">
+                                  {REPORT_REASON_LABEL[rep.reason]}
+                                </span>
+                              </span>
+                              <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-200">
+                                {REPORT_STATUS_LABEL[rep.status]}
+                              </span>
+                            </div>
+                            {rep.note && (
+                              <p className="text-[11px] text-zinc-400">{rep.note}</p>
+                            )}
+                            {rep.status === "pending" && onResolveReport && (
+                              <div className="flex flex-wrap gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onResolveReport({
+                                      reportId: rep.id,
+                                      resolution: "warned",
+                                      roomId: reportRoomId,
+                                    })
+                                  }
+                                  className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+                                >
+                                  Uyar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onResolveReport({
+                                      reportId: rep.id,
+                                      resolution: "removed",
+                                      roomId: reportRoomId,
+                                    })
+                                  }
+                                  className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25"
+                                >
+                                  İçeriği Kaldır
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onResolveReport({
+                                      reportId: rep.id,
+                                      resolution: "dismissed",
+                                      roomId: reportRoomId,
+                                    })
+                                  }
+                                  className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                                >
+                                  Reddet
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
             </>
           )}
         </div>
