@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo, useCallback, useReducer, useRef } from "react";
 import Link from "next/link";
 import { AuthModal } from "@/components/AuthModal";
+import HomeSeoIntro from "@/components/HomeSeoIntro";
 import { LfgSidebar, type SidebarGameItem } from "@/components/LfgSidebar";
 import { SocialHubSection } from "@/components/SocialHubSection";
 import { supabase } from "@/lib/supabaseClient";
@@ -835,12 +836,12 @@ export default function HomePage() {
           />
         )}
 
-        <header className="sticky top-0 z-40 flex h-[68px] items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0e1320]/95 px-4 backdrop-blur-md sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-40 flex min-h-[68px] flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0e1320]/95 px-3 py-2 backdrop-blur-md sm:px-6">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setActiveRoom(null)}
-              className="shrink-0 rounded-xl border border-white/10 bg-[#151c2c] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:text-white"
+              className="shrink-0 rounded-xl border border-white/10 bg-[#151c2c] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-white/25 hover:text-white sm:px-3 sm:text-xs"
             >
               ← İlanlara Dön
             </button>
@@ -862,7 +863,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {ownerNick && (
               <button
                 type="button"
@@ -870,7 +871,7 @@ export default function HomePage() {
                   void navigator.clipboard?.writeText(ownerNick);
                   setRoomNotice(`Oyun içi nick kopyalandı: ${ownerNick}`);
                 }}
-                className="shrink-0 rounded-xl border border-[#6d4aff]/35 bg-[#6d4aff]/15 px-3 py-1.5 text-xs font-semibold text-[#c4b5fd] transition hover:bg-[#6d4aff]/25"
+                className="shrink-0 rounded-xl border border-[#6d4aff]/35 bg-[#6d4aff]/15 px-2.5 py-1.5 text-[11px] font-semibold text-[#c4b5fd] transition hover:bg-[#6d4aff]/25 sm:px-3 sm:text-xs"
               >
                 Nick Kopyala
               </button>
@@ -878,7 +879,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => void handleLeaveActiveRoom()}
-              className="shrink-0 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+              className="shrink-0 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/25 sm:px-3.5 sm:text-xs"
             >
               Odadan Ayrıl
             </button>
@@ -937,7 +938,7 @@ export default function HomePage() {
           <div ref={roomBottomRef} />
         </main>
 
-        <footer className="sticky bottom-0 z-40 border-t border-white/[0.08] bg-[#0e1320]/95 px-4 py-3 backdrop-blur-md sm:px-6">
+        <footer className="sticky bottom-0 z-40 border-t border-white/[0.08] bg-[#0e1320]/95 px-4 py-3 pb-14 backdrop-blur-md sm:px-6 sm:pb-3">
           <form
             onSubmit={handleSendRoomMessage}
             className="mx-auto flex w-full max-w-4xl items-center gap-2.5"
@@ -1001,10 +1002,10 @@ export default function HomePage() {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-40 h-[68px] w-full border-b border-white/[0.06] bg-[#0e1320]/90 backdrop-blur-md">
-            <div className="flex h-full w-full items-center justify-between gap-4 px-6">
-              <div className="flex items-center gap-3">
-                <h1 className="text-lg font-bold tracking-tight text-white">
+          <header className="sticky top-0 z-40 min-h-[68px] w-full border-b border-white/[0.06] bg-[#0e1320]/90 py-2 backdrop-blur-md">
+            <div className="flex h-full w-full flex-wrap items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
+                <h1 className="whitespace-nowrap text-sm font-bold tracking-tight text-white sm:text-lg">
                   {activeSection === "sosyal"
                     ? socialTab === "profil"
                       ? "Profil"
@@ -1014,11 +1015,11 @@ export default function HomePage() {
                     : selectedGame}
                 </h1>
 
-                <div className="flex items-center rounded-xl border border-white/10 bg-[#141b2b] p-0.5 text-xs">
+                <div className="flex items-center rounded-xl border border-white/10 bg-[#141b2b] p-0.5 text-[11px] sm:text-xs">
                   <button
                     type="button"
                     onClick={() => setActiveSection("ilanlar")}
-                    className={`rounded-lg px-3 py-1 font-medium transition ${
+                    className={`shrink-0 rounded-lg px-2.5 py-1 font-medium transition sm:px-3 ${
                       activeSection === "ilanlar"
                         ? "bg-[#6d4aff] text-white"
                         : "text-slate-300 hover:text-white"
@@ -1032,7 +1033,7 @@ export default function HomePage() {
                       setActiveSection("sosyal");
                       setSocialTab("sosyal");
                     }}
-                    className={`rounded-lg px-3 py-1 font-medium transition ${
+                    className={`shrink-0 rounded-lg px-2.5 py-1 font-medium transition sm:px-3 ${
                       activeSection === "sosyal" && socialTab !== "profil"
                         ? "bg-[#6d4aff] text-white"
                         : "text-slate-300 hover:text-white"
@@ -1046,7 +1047,7 @@ export default function HomePage() {
                       setActiveSection("sosyal");
                       setSocialTab("profil");
                     }}
-                    className={`rounded-lg px-3 py-1 font-medium transition ${
+                    className={`shrink-0 rounded-lg px-2.5 py-1 font-medium transition sm:px-3 ${
                       activeSection === "sosyal" && socialTab === "profil"
                         ? "bg-[#6d4aff] text-white"
                         : "text-slate-300 hover:text-white"
@@ -1073,7 +1074,7 @@ export default function HomePage() {
                           maxPlayers: targetPost ? parseMaxPlayers(targetPost) : 5,
                         });
                       }}
-                      className="ml-0.5 flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25"
+                      className="ml-0.5 flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25 sm:px-3"
                     >
                       <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                       Odam
@@ -1085,18 +1086,18 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => setSelectedGame("Tümü")}
-                    className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300 hover:bg-white/[0.08]"
+                    className="shrink-0 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300 hover:bg-white/[0.08]"
                   >
                     Tümü
                   </button>
                 )}
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => setIsAuthModalOpen(true)}
-                  className="rounded-xl border border-white/10 bg-[#151c2c] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-white/20 hover:text-white"
+                  className="shrink-0 rounded-xl border border-white/10 bg-[#151c2c] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-white/20 hover:text-white sm:px-3 sm:py-2 sm:text-xs"
                 >
                   {currentUser ? `@${currentUser.handle}` : "Giriş Yap"}
                 </button>
@@ -1104,7 +1105,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
+                    className="shrink-0 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/20 sm:px-3 sm:py-2 sm:text-xs"
                   >
                     Çıkış Yap
                   </button>
@@ -1119,7 +1120,7 @@ export default function HomePage() {
                     setFeedback(null);
                     setIsPostModalOpen(true);
                   }}
-                  className="rounded-xl bg-[#6d4aff] px-4 py-2 text-sm font-semibold text-white shadow-[0_0_20px_rgba(109,74,255,0.38)] transition hover:bg-[#7b5cff]"
+                  className="shrink-0 rounded-xl bg-[#6d4aff] px-3 py-1.5 text-xs font-semibold text-white shadow-[0_0_20px_rgba(109,74,255,0.38)] transition hover:bg-[#7b5cff] sm:px-4 sm:py-2 sm:text-sm"
                 >
                   + İlan Aç
                 </button>
@@ -1548,6 +1549,8 @@ export default function HomePage() {
                     </div>
                   )}
                 </div>
+
+                <HomeSeoIntro />
               </section>
 
               <aside className="space-y-4 lg:col-span-4">
@@ -1632,12 +1635,18 @@ export default function HomePage() {
             </main>
           )}
 
-          <footer className="border-t border-white/[0.06] bg-[#0e1320]/90 px-6 py-3.5 text-xs text-slate-400">
+          <footer className="border-t border-white/[0.06] bg-[#0e1320]/90 px-4 py-3.5 pb-14 text-xs text-slate-400 sm:px-6 sm:pb-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>
                 RND (RealNightDuo) • Ücretsiz oyuncu eşleşmesi; para, hesap satışı veya takas yoktur.
               </span>
               <nav aria-label="Yasal ve kurumsal bağlantılar" className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <Link
+                  href="/rehberler"
+                  className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                >
+                  Rehberler
+                </Link>
                 <Link
                   href="/hakkimizda"
                   className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
