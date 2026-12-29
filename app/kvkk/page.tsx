@@ -89,7 +89,7 @@ export default function KvkkPage() {
           <p className="text-sm leading-relaxed text-slate-300">
             Taleplerini{" "}
             <span className="font-semibold text-white">
-              destek@realnightduo.com
+              realnightduo.destek@gmail.com
             </span>{" "}
             adresine iletebilir veya{" "}
             <Link

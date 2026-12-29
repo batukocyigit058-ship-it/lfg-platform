@@ -108,7 +108,7 @@ export default function AboutPage() {
             geliştirilmektedir. Öneri, geri bildirim veya iş birliği taleplerin
             için{" "}
             <span className="font-semibold text-white">
-              destek@realnightduo.com
+              realnightduo.destek@gmail.com
             </span>{" "}
             adresinden bize ulaşabilir, platform kurallarını{" "}
             <Link

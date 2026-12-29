@@ -35,14 +35,14 @@ export default function IletisimPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="rounded-xl border border-white/[0.07] bg-[#171e2f] p-4 text-sm">
               <p className="font-semibold text-white">Genel Destek &amp; Geri Bildirim</p>
-              <p className="mt-1 text-slate-300">destek@realnightduo.com</p>
+              <p className="mt-1 text-slate-300">realnightduo.destek@gmail.com</p>
               <p className="mt-2 text-xs text-slate-400">
                 Hata bildirimleri, özellik önerileri ve hesap erişim soruları.
               </p>
             </div>
             <div className="rounded-xl border border-white/[0.07] bg-[#171e2f] p-4 text-sm">
               <p className="font-semibold text-white">5651 Uyar-Kaldır &amp; KVKK</p>
-              <p className="mt-1 text-slate-300">destek@realnightduo.com</p>
+              <p className="mt-1 text-slate-300">realnightduo.destek@gmail.com</p>
               <p className="mt-2 text-xs text-slate-400">
                 Konu satırına &ldquo;5651 Bildirim&rdquo; veya &ldquo;KVKK Talebi&rdquo; yazarak iletebilirsin.
               </p>

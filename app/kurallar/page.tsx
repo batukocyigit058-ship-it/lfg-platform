@@ -87,7 +87,7 @@ export default function RulesPage() {
           <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
             <div className="rounded-xl border border-white/[0.07] bg-[#171e2f] p-4 text-xs">
               <p className="font-semibold text-white">İçerik &amp; KVKK İletişim</p>
-              <p className="mt-1 text-slate-300">destek@realnightduo.com</p>
+              <p className="mt-1 text-slate-300">realnightduo.destek@gmail.com</p>
               <p className="mt-1 text-slate-400">
                 Canlı alan adı: realnightduo.com
               </p>

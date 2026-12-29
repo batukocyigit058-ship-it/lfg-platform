@@ -80,7 +80,7 @@ export default function GizlilikPage() {
             Kişisel verilerin korunması ve gizlilik ilkelerimizle ilgili her
             türlü soru veya talebin için{" "}
             <span className="font-semibold text-white">
-              destek@realnightduo.com
+              realnightduo.destek@gmail.com
             </span>{" "}
             adresine yazabilir, detaylı veri işleme esaslarını{" "}
             <Link
