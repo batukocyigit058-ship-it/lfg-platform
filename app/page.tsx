@@ -17,7 +17,6 @@ import {
   fetchFollowerCount,
   fetchFollowerUserIds,
   fetchFollowingUserIds,
-  isFollowingUser,
   syncFollowToSupabase,
 } from "@/lib/socialHelpers";
 import { socialReducer } from "@/lib/socialStore";
@@ -209,6 +208,8 @@ export default function HomePage() {
   const [followNotice, setFollowNotice] = useState<string | null>(null);
   const [followerCount, setFollowerCount] = useState<number>(0);
   const [followerUserIds, setFollowerUserIds] = useState<string[]>([]);
+  const [dbFollowingIds, setDbFollowingIds] = useState<string[]>([]);
+  const [followBusyIds, setFollowBusyIds] = useState<string[]>([]);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
@@ -296,6 +297,20 @@ export default function HomePage() {
   const notifications = socialStore.notifications ?? [];
   const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
 
+  const effectiveFollowingIds = useMemo(() => {
+    return Array.from(
+      new Set([...(dbFollowingIds ?? []), ...(socialStore.followingIds ?? [])])
+    );
+  }, [dbFollowingIds, socialStore.followingIds]);
+
+  const storeWithDbFollows = useMemo(
+    () => ({
+      ...socialStore,
+      followingIds: effectiveFollowingIds,
+    }),
+    [effectiveFollowingIds, socialStore]
+  );
+
   const syncProfilesDirectory = useCallback(async () => {
     const rows = await fetchProfilesDirectory(100);
     if (rows.length > 0) {
@@ -312,12 +327,8 @@ export default function HomePage() {
     ]);
     setFollowerCount(count);
     setFollowerUserIds(followerIds);
-    for (const targetId of followingIds) {
-      if (!socialStore.followingIds.includes(targetId)) {
-        dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId: targetId });
-      }
-    }
-  }, [socialStore.followingIds]);
+    setDbFollowingIds(followingIds);
+  }, []);
 
   const openUserProfile = useCallback(
     (targetUserId: string) => {
@@ -337,26 +348,37 @@ export default function HomePage() {
         return;
       }
       if (targetUserId === sessionUserId) return;
+      if (followBusyIds.includes(targetUserId)) return;
 
-      const currentlyFollowing = socialStore.followingIds.includes(targetUserId);
+      const currentlyFollowing = effectiveFollowingIds.includes(targetUserId);
       const nextFollow = !currentlyFollowing;
 
+      setFollowBusyIds((prev) => [...prev, targetUserId]);
       dispatchSocial({ type: "TOGGLE_FOLLOW", targetUserId });
+      setDbFollowingIds((prev) =>
+        nextFollow
+          ? Array.from(new Set([...prev, targetUserId]))
+          : prev.filter((id) => id !== targetUserId)
+      );
       setFollowNotice(null);
 
-      const res = await syncFollowToSupabase({
-        followerId: sessionUserId,
-        followingId: targetUserId,
-        follow: nextFollow,
-      });
+      try {
+        const res = await syncFollowToSupabase({
+          followerId: sessionUserId,
+          followingId: targetUserId,
+          follow: nextFollow,
+        });
 
-      if (!res.ok && res.error) {
-        setFollowNotice(`Yerel takip güncellendi (follows tablosu: ${res.error})`);
-      } else {
-        await refreshFollowStats(sessionUserId);
+        if (!res.ok && res.error) {
+          setFollowNotice(`Yerel takip güncellendi (follows tablosu: ${res.error})`);
+        } else {
+          await refreshFollowStats(sessionUserId);
+        }
+      } finally {
+        setFollowBusyIds((prev) => prev.filter((id) => id !== targetUserId));
       }
     },
-    [refreshFollowStats, sessionUserId, socialStore.followingIds]
+    [effectiveFollowingIds, followBusyIds, refreshFollowStats, sessionUserId]
   );
 
   const searchedUsers = useMemo(() => {
@@ -383,6 +405,8 @@ export default function HomePage() {
     setAuthUser(null);
     setFollowerCount(0);
     setFollowerUserIds([]);
+    setDbFollowingIds([]);
+    setFollowBusyIds([]);
     setActiveRoom(null);
     setViewedUserId(null);
     setIsAvatarModalOpen(false);
@@ -719,6 +743,7 @@ export default function HomePage() {
         setAuthUser(null);
         setFollowerCount(0);
         setFollowerUserIds([]);
+        setDbFollowingIds([]);
         clearSocialSnapshot();
         dispatchSocial({ type: "RESET_SOCIAL_STORE" });
         return;
@@ -1636,7 +1661,8 @@ export default function HomePage() {
                 ) : (
                   <div className="space-y-2.5">
                     {searchedUsers.map((user) => {
-                      const following = isFollowingUser(socialStore, user.id);
+                      const following = effectiveFollowingIds.includes(user.id);
+                      const isBusy = followBusyIds.includes(user.id);
                       return (
                         <div
                           key={user.id}
@@ -1675,14 +1701,15 @@ export default function HomePage() {
                             </button>
                             <button
                               type="button"
+                              disabled={isBusy}
                               onClick={() => void handleToggleFollowPersisted(user.id)}
-                              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
                                 following
                                   ? "border border-sky-500/40 bg-sky-500/15 text-sky-300"
                                   : "bg-[#6d4aff] text-white hover:bg-[#7b5cff]"
                               }`}
                             >
-                              {following ? "Takip Ediliyor" : "Takip Et"}
+                              {isBusy ? "..." : following ? "Takip Ediliyor" : "Takip Et"}
                             </button>
                           </div>
                         </div>
@@ -1696,7 +1723,7 @@ export default function HomePage() {
             <main className="grid min-w-0 flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
               <div className="min-w-0 space-y-4 lg:col-span-8">
                 <SocialHubSection
-                  store={socialStore}
+                  store={storeWithDbFollows}
                   activeTab={socialTab}
                   onChangeTab={(tab) => {
                     if (tab !== "profil") setViewedUserId(null);
