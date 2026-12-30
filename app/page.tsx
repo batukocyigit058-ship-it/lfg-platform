@@ -14,10 +14,18 @@ import {
   saveSocialSnapshot,
 } from "@/lib/socialPersistence";
 import {
+  createNotificationInSupabase,
+  fetchDirectMessages,
   fetchFollowerCount,
   fetchFollowerUserIds,
   fetchFollowingUserIds,
+  fetchNotificationsForUser,
+  markAllNotificationsReadInSupabase,
+  markNotificationReadInSupabase,
+  sendDirectMessageInSupabase,
   syncFollowToSupabase,
+  type DbNotificationRow,
+  type DirectMessageRow,
 } from "@/lib/socialHelpers";
 import { socialReducer } from "@/lib/socialStore";
 import type { GameSlug, MainTab } from "@/types/social";
@@ -189,10 +197,11 @@ function formatClock(iso?: string): string {
   return d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatTopNotificationText(type: string, actorHandle: string, preview?: string) {
+function formatTopNotificationText(type: string, actorHandle: string, preview?: string | null) {
   if (type === "like") return `@${actorHandle} paylaşımını beğendi.`;
   if (type === "comment") return `@${actorHandle} yorum yaptı${preview ? `: "${preview}"` : "."}`;
-  if (type === "follow") return preview || `@${actorHandle} takip etti.`;
+  if (type === "follow") return preview || `@${actorHandle} seni takip etti.`;
+  if (type === "dm") return preview || `@${actorHandle} sana özel mesaj gönderdi.`;
   if (type === "friend_request") return `@${actorHandle} arkadaşlık isteği gönderdi.`;
   if (type === "friend_accept") return `@${actorHandle} arkadaşlık isteğini kabul etti.`;
   return `@${actorHandle} etkileşimde bulundu.`;
@@ -210,10 +219,20 @@ export default function HomePage() {
   const [followerUserIds, setFollowerUserIds] = useState<string[]>([]);
   const [dbFollowingIds, setDbFollowingIds] = useState<string[]>([]);
   const [followBusyIds, setFollowBusyIds] = useState<string[]>([]);
+  const [dbNotifications, setDbNotifications] = useState<DbNotificationRow[]>([]);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null);
   const [dbParticipants, setDbParticipants] = useState<RoomParticipantRow[]>([]);
+
+  const [isDmOpen, setIsDmOpen] = useState(false);
+  const [dmPeerId, setDmPeerId] = useState<string | null>(null);
+  const [dmMessages, setDmMessages] = useState<DirectMessageRow[]>([]);
+  const [dmInput, setDmInput] = useState("");
+  const [dmLoading, setDmLoading] = useState(false);
+  const [dmSending, setDmSending] = useState(false);
+  const [dmError, setDmError] = useState<string | null>(null);
+  const dmBottomRef = useRef<HTMLDivElement | null>(null);
 
   const [activeRoom, setActiveRoom] = useState<ActiveRoomState | null>(null);
   const [roomMessages, setRoomMessages] = useState<RoomMessageRow[]>([]);
@@ -262,7 +281,6 @@ export default function HomePage() {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // SSR/Hydration (#418) uyumu için ilk render'da kapalı başlar, useEffect içinde localStorage'dan yüklenir.
   const [ledEnabled, setLedEnabled] = useState(false);
   const [ledColor, setLedColor] = useState("#7c5cff");
   const [ledIntensity, setLedIntensity] = useState(18);
@@ -295,8 +313,7 @@ export default function HomePage() {
     return PRESET_AVATARS[0] || null;
   }, [authUser, avatarTick]);
 
-  const notifications = socialStore.notifications ?? [];
-  const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
+  const unreadNotificationsCount = dbNotifications.filter((n) => !n.read).length;
 
   const effectiveFollowingIds = useMemo(() => {
     return Array.from(
@@ -311,6 +328,18 @@ export default function HomePage() {
     }),
     [effectiveFollowingIds, socialStore]
   );
+
+  const dmContacts = useMemo(() => {
+    const usersList = Object.values(socialStore.users).filter(
+      (u) => u.id !== sessionUserId && !socialStore.blockedUserIds.includes(u.id)
+    );
+    return usersList.sort((a, b) => {
+      const aFollow = effectiveFollowingIds.includes(a.id) ? 1 : 0;
+      const bFollow = effectiveFollowingIds.includes(b.id) ? 1 : 0;
+      if (aFollow !== bFollow) return bFollow - aFollow;
+      return a.handle.localeCompare(b.handle, "tr");
+    });
+  }, [effectiveFollowingIds, sessionUserId, socialStore.blockedUserIds, socialStore.users]);
 
   const syncProfilesDirectory = useCallback(async () => {
     const rows = await fetchProfilesDirectory(100);
@@ -331,13 +360,37 @@ export default function HomePage() {
     setDbFollowingIds(followingIds);
   }, []);
 
+  const refreshNotifications = useCallback(async (userId: string) => {
+    if (!userId) {
+      setDbNotifications([]);
+      return;
+    }
+    const rows = await fetchNotificationsForUser(userId);
+    setDbNotifications(rows);
+  }, []);
+
   const openUserProfile = useCallback(
     (targetUserId: string) => {
       if (!targetUserId) return;
       setActiveRoom(null);
+      setIsDmOpen(false);
       setActiveSection("sosyal");
       setSocialTab("profil");
       setViewedUserId(targetUserId === sessionUserId ? null : targetUserId);
+    },
+    [sessionUserId]
+  );
+
+  const openDirectChatWith = useCallback(
+    (targetUserId: string) => {
+      if (!sessionUserId) {
+        setIsAuthModalOpen(true);
+        return;
+      }
+      if (!targetUserId || targetUserId === sessionUserId) return;
+      setDmPeerId(targetUserId);
+      setIsDmOpen(true);
+      setIsHeaderNotifOpen(false);
     },
     [sessionUserId]
   );
@@ -373,13 +426,23 @@ export default function HomePage() {
         if (!res.ok && res.error) {
           setFollowNotice(`Yerel takip güncellendi (follows tablosu: ${res.error})`);
         } else {
+          if (nextFollow) {
+            const actorHandle = currentUser?.handle || "oyuncu";
+            await createNotificationInSupabase({
+              recipientId: targetUserId,
+              actorId: sessionUserId,
+              actorHandle,
+              type: "follow",
+              preview: `@${actorHandle} seni takip etti.`,
+            });
+          }
           await refreshFollowStats(sessionUserId);
         }
       } finally {
         setFollowBusyIds((prev) => prev.filter((id) => id !== targetUserId));
       }
     },
-    [effectiveFollowingIds, followBusyIds, refreshFollowStats, sessionUserId]
+    [currentUser?.handle, effectiveFollowingIds, followBusyIds, refreshFollowStats, sessionUserId]
   );
 
   const searchedUsers = useMemo(() => {
@@ -408,6 +471,10 @@ export default function HomePage() {
     setFollowerUserIds([]);
     setDbFollowingIds([]);
     setFollowBusyIds([]);
+    setDbNotifications([]);
+    setIsDmOpen(false);
+    setDmPeerId(null);
+    setDmMessages([]);
     setActiveRoom(null);
     setViewedUserId(null);
     setIsAvatarModalOpen(false);
@@ -633,16 +700,18 @@ export default function HomePage() {
         void loadRoomParticipants();
         void syncProfilesDirectory();
         void refreshFollowStats(sessionUserId);
+        void refreshNotifications(sessionUserId);
       }
     }, 5000);
     return () => window.clearInterval(interval);
-  }, [fetchPosts, loadRoomParticipants, refreshFollowStats, sessionUserId, syncProfilesDirectory]);
+  }, [fetchPosts, loadRoomParticipants, refreshFollowStats, refreshNotifications, sessionUserId, syncProfilesDirectory]);
 
   useEffect(() => {
     if (!sessionUserId) return;
     void loadRoomParticipants();
     void syncProfilesDirectory();
     void refreshFollowStats(sessionUserId);
+    void refreshNotifications(sessionUserId);
 
     const participantsChannel = supabase
       .channel("room_participants_live")
@@ -667,11 +736,81 @@ export default function HomePage() {
       )
       .subscribe();
 
+    const notificationsChannel = supabase
+      .channel(`notifications_live_${sessionUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifications",
+          filter: `recipient_id=eq.${sessionUserId}`,
+        },
+        (payload) => {
+          const incoming = payload.new as DbNotificationRow;
+          setDbNotifications((prev) =>
+            prev.some((n) => n.id === incoming.id) ? prev : [incoming, ...prev]
+          );
+        }
+      )
+      .subscribe();
+
     return () => {
       void supabase.removeChannel(participantsChannel);
       void supabase.removeChannel(followsChannel);
+      void supabase.removeChannel(notificationsChannel);
     };
-  }, [fetchPosts, loadRoomParticipants, refreshFollowStats, sessionUserId, syncProfilesDirectory]);
+  }, [fetchPosts, loadRoomParticipants, refreshFollowStats, refreshNotifications, sessionUserId, syncProfilesDirectory]);
+
+  useEffect(() => {
+    if (!isDmOpen || !sessionUserId) return;
+    if (!dmPeerId && dmContacts.length > 0) {
+      setDmPeerId(dmContacts[0].id);
+    }
+  }, [dmContacts, dmPeerId, isDmOpen, sessionUserId]);
+
+  useEffect(() => {
+    if (!isDmOpen || !sessionUserId || !dmPeerId) {
+      setDmMessages([]);
+      return;
+    }
+    let cancelled = false;
+    setDmLoading(true);
+    setDmError(null);
+
+    void fetchDirectMessages(sessionUserId, dmPeerId).then((rows) => {
+      if (cancelled) return;
+      setDmMessages(rows);
+      setDmLoading(false);
+    });
+
+    const dmChannel = supabase
+      .channel(`dm_live_${sessionUserId}_${dmPeerId}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "direct_messages" },
+        (payload) => {
+          const row = payload.new as DirectMessageRow;
+          const isPair =
+            (row.sender_id === sessionUserId && row.recipient_id === dmPeerId) ||
+            (row.sender_id === dmPeerId && row.recipient_id === sessionUserId);
+          if (!isPair) return;
+          setDmMessages((prev) =>
+            prev.some((m) => m.id === row.id) ? prev : [...prev, row]
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(dmChannel);
+    };
+  }, [dmPeerId, isDmOpen, sessionUserId]);
+
+  useEffect(() => {
+    dmBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [dmMessages]);
 
   useEffect(() => {
     if (!liveRoomIdForChat) {
@@ -745,6 +884,7 @@ export default function HomePage() {
         setFollowerCount(0);
         setFollowerUserIds([]);
         setDbFollowingIds([]);
+        setDbNotifications([]);
         clearSocialSnapshot();
         dispatchSocial({ type: "RESET_SOCIAL_STORE" });
         return;
@@ -788,6 +928,7 @@ export default function HomePage() {
       dispatchSocial({ type: "SWITCH_USER", userId: user.id });
       void syncProfilesDirectory();
       void refreshFollowStats(user.id);
+      void refreshNotifications(user.id);
     };
 
     supabase.auth.getSession().then(({ data }) => {
@@ -808,7 +949,7 @@ export default function HomePage() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [refreshFollowStats, syncProfilesDirectory]);
+  }, [refreshFollowStats, refreshNotifications, syncProfilesDirectory]);
 
   useEffect(() => {
     if (!socialHydrated || !sessionUserId) return;
@@ -869,6 +1010,41 @@ export default function HomePage() {
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   }, []);
+
+  const handleSendDirectMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionUserId || !dmPeerId || dmSending) return;
+    const text = dmInput.trim();
+    if (!text) return;
+
+    setDmSending(true);
+    setDmError(null);
+    const actorHandle = currentUser?.handle || "oyuncu";
+    const res = await sendDirectMessageInSupabase({
+      senderId: sessionUserId,
+      recipientId: dmPeerId,
+      senderHandle: actorHandle,
+      content: text,
+    });
+    if (!res.ok) {
+      setDmError(res.error || "Özel mesaj gönderilemedi.");
+      setDmSending(false);
+      return;
+    }
+    setDmInput("");
+    if (res.row) {
+      const row = res.row;
+      setDmMessages((prev) => (prev.some((m) => m.id === row.id) ? prev : [...prev, row]));
+    }
+    await createNotificationInSupabase({
+      recipientId: dmPeerId,
+      actorId: sessionUserId,
+      actorHandle,
+      type: "dm",
+      preview: `@${actorHandle}: "${text.slice(0, 60)}"`,
+    });
+    setDmSending(false);
+  };
 
   const handleDeletePost = useCallback(
     async (postId: string | number) => {
@@ -1439,6 +1615,25 @@ export default function HomePage() {
                   >
                     Kullanıcı Ara
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!sessionUserId) {
+                        setIsAuthModalOpen(true);
+                        return;
+                      }
+                      void syncProfilesDirectory();
+                      setIsDmOpen((prev) => !prev);
+                      setIsHeaderNotifOpen(false);
+                    }}
+                    className={`shrink-0 rounded-lg px-2.5 py-1 font-medium transition sm:px-3 ${
+                      isDmOpen
+                        ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    DM
+                  </button>
                   {activeJoinedRoomId && (
                     <button
                       type="button"
@@ -1503,7 +1698,10 @@ export default function HomePage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsHeaderNotifOpen((prev) => !prev)}
+                  onClick={() => {
+                    setIsHeaderNotifOpen((prev) => !prev);
+                    setIsDmOpen(false);
+                  }}
                   className="relative flex h-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-[#161e30] px-3 text-sm font-semibold text-white transition hover:border-[#6d4aff]/60 hover:bg-[#1e2840]"
                   title="Bildirimler"
                 >
@@ -1555,12 +1753,13 @@ export default function HomePage() {
                     <div className="mb-2.5 flex items-center justify-between border-b border-white/[0.08] pb-2">
                       <h2 className="text-xs font-bold text-white">Bildirimler</h2>
                       <div className="flex items-center gap-2">
-                        {unreadNotificationsCount > 0 && (
+                        {unreadNotificationsCount > 0 && sessionUserId && (
                           <button
                             type="button"
-                            onClick={() =>
-                              dispatchSocial({ type: "MARK_ALL_NOTIFICATIONS_READ" })
-                            }
+                            onClick={() => {
+                              setDbNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                              void markAllNotificationsReadInSupabase(sessionUserId);
+                            }}
                             className="text-[10px] font-semibold text-[#c4b5fd] hover:text-white"
                           >
                             Tümünü Okundu Yap
@@ -1575,24 +1774,27 @@ export default function HomePage() {
                         </button>
                       </div>
                     </div>
-                    {notifications.length === 0 ? (
+                    {dbNotifications.length === 0 ? (
                       <p className="py-4 text-center text-xs text-slate-400">
                         Henüz bildirim yok.
                       </p>
                     ) : (
                       <div className="max-h-72 space-y-1.5 overflow-y-auto">
-                        {notifications.map((notif) => (
+                        {dbNotifications.map((notif) => (
                           <button
                             key={notif.id}
                             type="button"
                             onClick={() => {
-                              dispatchSocial({
-                                type: "MARK_NOTIFICATION_READ",
-                                notificationId: notif.id,
-                              });
-                              setActiveSection("sosyal");
-                              setSocialTab("kesfet");
+                              setDbNotifications((prev) =>
+                                prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+                              );
+                              void markNotificationReadInSupabase(notif.id);
                               setIsHeaderNotifOpen(false);
+                              if (notif.type === "dm") {
+                                openDirectChatWith(notif.actor_id);
+                              } else {
+                                openUserProfile(notif.actor_id);
+                              }
                             }}
                             className={`w-full rounded-xl border p-2.5 text-left text-xs transition ${
                               notif.read
@@ -1603,7 +1805,7 @@ export default function HomePage() {
                             <p className="leading-snug">
                               {formatTopNotificationText(
                                 notif.type,
-                                notif.actorHandle,
+                                notif.actor_handle,
                                 notif.preview
                               )}
                             </p>
@@ -1611,6 +1813,124 @@ export default function HomePage() {
                         ))}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {isDmOpen && sessionUserId && (
+                  <div className="fixed inset-x-3 bottom-3 top-20 z-50 flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#111724] shadow-2xl sm:left-auto sm:right-6 sm:top-20 sm:h-[520px] sm:w-[460px]">
+                    <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#151c2d] px-4 py-3">
+                      <div>
+                        <h2 className="text-sm font-bold text-white">Özel Sohbet (DM)</h2>
+                        <p className="text-[11px] text-slate-400">Odaya girmeden doğrudan mesajlaş</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsDmOpen(false)}
+                        className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-white/5 hover:text-white"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+                      <div className="max-h-28 overflow-y-auto border-b border-white/[0.08] bg-[#0e1320] p-2 sm:max-h-none sm:w-40 sm:border-b-0 sm:border-r">
+                        {dmContacts.length === 0 ? (
+                          <p className="p-2 text-[11px] text-slate-500">Kullanıcı bulunamadı.</p>
+                        ) : (
+                          dmContacts.map((peer) => {
+                            const active = dmPeerId === peer.id;
+                            const isFollowingPeer = effectiveFollowingIds.includes(peer.id);
+                            return (
+                              <button
+                                key={peer.id}
+                                type="button"
+                                onClick={() => setDmPeerId(peer.id)}
+                                className={`mb-1 flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                                  active
+                                    ? "bg-[#6d4aff]/25 text-white ring-1 ring-[#6d4aff]/50"
+                                    : "text-slate-300 hover:bg-white/[0.05]"
+                                }`}
+                              >
+                                <span className="truncate font-medium">@{peer.handle}</span>
+                                {isFollowingPeer && (
+                                  <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400" />
+                                )}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="flex min-h-0 flex-1 flex-col">
+                        {dmError && (
+                          <div className="border-b border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+                            {dmError}
+                          </div>
+                        )}
+                        <div className="flex-1 space-y-2 overflow-y-auto p-3">
+                          {!dmPeerId ? (
+                            <p className="py-10 text-center text-xs text-slate-400">
+                              Sohbet etmek için bir kullanıcı seç.
+                            </p>
+                          ) : dmLoading ? (
+                            <p className="py-10 text-center text-xs text-slate-400">
+                              Mesajlar yükleniyor...
+                            </p>
+                          ) : dmMessages.length === 0 ? (
+                            <p className="py-10 text-center text-xs text-slate-400">
+                              Bu kişiyle henüz özel mesaj yok.
+                            </p>
+                          ) : (
+                            dmMessages.map((msg) => {
+                              const isMine = msg.sender_id === sessionUserId;
+                              return (
+                                <div
+                                  key={msg.id}
+                                  className={`flex flex-col ${
+                                    isMine ? "items-end" : "items-start"
+                                  }`}
+                                >
+                                  <div
+                                    className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs ${
+                                      isMine
+                                        ? "bg-[#6d4aff] text-white"
+                                        : "border border-white/[0.08] bg-[#1a2236] text-slate-100"
+                                    }`}
+                                  >
+                                    {msg.content}
+                                  </div>
+                                  <span className="mt-0.5 px-1 text-[10px] text-slate-500">
+                                    {formatClock(msg.created_at)}
+                                  </span>
+                                </div>
+                              );
+                            })
+                          )}
+                          <div ref={dmBottomRef} />
+                        </div>
+
+                        <form
+                          onSubmit={handleSendDirectMessage}
+                          className="flex items-center gap-2 border-t border-white/[0.08] bg-[#0e1320] p-2.5"
+                        >
+                          <input
+                            type="text"
+                            value={dmInput}
+                            onChange={(e) => setDmInput(e.target.value)}
+                            placeholder={dmPeerId ? "Özel mesaj yaz..." : "Kişi seç"}
+                            disabled={!dmPeerId || dmSending}
+                            className="flex-1 rounded-xl border border-white/10 bg-[#141b2b] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-[#6d4aff] disabled:opacity-50"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!dmPeerId || !dmInput.trim() || dmSending}
+                            className="rounded-xl bg-[#6d4aff] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#7b5cff] disabled:opacity-50"
+                          >
+                            {dmSending ? "..." : "Gönder"}
+                          </button>
+                        </form>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1695,6 +2015,13 @@ export default function HomePage() {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
+                              onClick={() => openDirectChatWith(user.id)}
+                              className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
+                            >
+                              DM
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openUserProfile(user.id)}
                               className="rounded-lg border border-white/10 bg-[#0e1320] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-white/25 hover:text-white"
                             >
@@ -1737,6 +2064,7 @@ export default function HomePage() {
                   viewedUserId={viewedUserId}
                   onClearViewedUser={() => setViewedUserId(null)}
                   onOpenUserProfile={openUserProfile}
+                  onOpenDirectChat={openDirectChatWith}
                   onOpenEditProfile={() => {
                     if (!currentUser) {
                       setIsAuthModalOpen(true);
@@ -1765,12 +2093,20 @@ export default function HomePage() {
                   onRecordFeedDwell={(postId, seconds) =>
                     dispatchSocial({ type: "RECORD_FEED_DWELL", postId, seconds })
                   }
-                  onMarkNotificationRead={(notificationId) =>
-                    dispatchSocial({ type: "MARK_NOTIFICATION_READ", notificationId })
-                  }
-                  onMarkAllNotificationsRead={() =>
-                    dispatchSocial({ type: "MARK_ALL_NOTIFICATIONS_READ" })
-                  }
+                  onMarkNotificationRead={(notificationId) => {
+                    setDbNotifications((prev) =>
+                      prev.map((n) => (n.id === notificationId ? { ...n, read: true } : n))
+                    );
+                    void markNotificationReadInSupabase(notificationId);
+                    dispatchSocial({ type: "MARK_NOTIFICATION_READ", notificationId });
+                  }}
+                  onMarkAllNotificationsRead={() => {
+                    if (sessionUserId) {
+                      setDbNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                      void markAllNotificationsReadInSupabase(sessionUserId);
+                    }
+                    dispatchSocial({ type: "MARK_ALL_NOTIFICATIONS_READ" });
+                  }}
                   onSendFriendRequest={(toUserId, note, gameSlug) =>
                     dispatchSocial({
                       type: "SEND_FRIEND_REQUEST",
