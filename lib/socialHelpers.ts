@@ -11,6 +11,28 @@ export interface GuardedTextResult {
   error?: string;
 }
 
+export type DbNotificationType = "follow" | "friend_request" | "friend_accept" | "dm";
+
+export type DbNotificationRow = {
+  id: string;
+  recipient_id: string;
+  actor_id: string;
+  actor_handle: string;
+  type: DbNotificationType;
+  preview?: string | null;
+  read: boolean;
+  created_at: string;
+};
+
+export type DirectMessageRow = {
+  id: string;
+  sender_id: string;
+  recipient_id: string;
+  sender_handle: string;
+  content: string;
+  created_at: string;
+};
+
 export function guardSocialText(
   text: string,
   options?: { maxLength?: number; allowEmpty?: boolean }
@@ -182,6 +204,127 @@ export async function syncFollowToSupabase(params: {
     .eq("follower_id", followerId)
     .eq("following_id", followingId);
   return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/**
+ * Karşı hesaba kalıcı bildirim kaydı düşürür (`public.notifications`).
+ */
+export async function createNotificationInSupabase(params: {
+  recipientId: string;
+  actorId: string;
+  actorHandle: string;
+  type: DbNotificationType;
+  preview?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { recipientId, actorId, actorHandle, type, preview } = params;
+  if (!recipientId || !actorId || recipientId === actorId) {
+    return { ok: false, error: "Geçersiz bildirim hedefi." };
+  }
+
+  const { error } = await supabase.from("notifications").insert({
+    recipient_id: recipientId,
+    actor_id: actorId,
+    actor_handle: actorHandle || "oyuncu",
+    type,
+    preview: preview ?? null,
+    read: false,
+  });
+
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/**
+ * Kullanıcının gelen bildirimlerini Supabase'den çeker.
+ */
+export async function fetchNotificationsForUser(
+  userId: string
+): Promise<DbNotificationRow[]> {
+  if (!userId) return [];
+  const { data, error } = await supabase
+    .from("notifications")
+    .select("id, recipient_id, actor_id, actor_handle, type, preview, read, created_at")
+    .eq("recipient_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(30);
+
+  if (error || !Array.isArray(data)) return [];
+  return data as DbNotificationRow[];
+}
+
+export async function markNotificationReadInSupabase(
+  notificationId: string
+): Promise<void> {
+  if (!notificationId) return;
+  await supabase
+    .from("notifications")
+    .update({ read: true })
+    .eq("id", notificationId);
+}
+
+export async function markAllNotificationsReadInSupabase(
+  userId: string
+): Promise<void> {
+  if (!userId) return;
+  await supabase
+    .from("notifications")
+    .update({ read: true })
+    .eq("recipient_id", userId)
+    .eq("read", false);
+}
+
+/**
+ * İki kullanıcı arasındaki odaya bağlı olmayan özel mesajları (DM) çeker.
+ */
+export async function fetchDirectMessages(
+  userId: string,
+  peerId: string
+): Promise<DirectMessageRow[]> {
+  if (!userId || !peerId) return [];
+  const { data, error } = await supabase
+    .from("direct_messages")
+    .select("id, sender_id, recipient_id, sender_handle, content, created_at")
+    .or(
+      `and(sender_id.eq.${userId},recipient_id.eq.${peerId}),and(sender_id.eq.${peerId},recipient_id.eq.${userId})`
+    )
+    .order("created_at", { ascending: true })
+    .limit(100);
+
+  if (error || !Array.isArray(data)) return [];
+  return data as DirectMessageRow[];
+}
+
+/**
+ * Özel mesaj (DM) gönderir.
+ */
+export async function sendDirectMessageInSupabase(params: {
+  senderId: string;
+  recipientId: string;
+  senderHandle: string;
+  content: string;
+}): Promise<{ ok: boolean; error?: string; row?: DirectMessageRow }> {
+  const { senderId, recipientId, senderHandle, content } = params;
+  if (!senderId || !recipientId || senderId === recipientId) {
+    return { ok: false, error: "Geçersiz alıcı." };
+  }
+
+  const guarded = guardSocialText(content, { maxLength: 500 });
+  if (!guarded.ok) {
+    return { ok: false, error: guarded.error };
+  }
+
+  const { data, error } = await supabase
+    .from("direct_messages")
+    .insert({
+      sender_id: senderId,
+      recipient_id: recipientId,
+      sender_handle: senderHandle || "oyuncu",
+      content: content.trim(),
+    })
+    .select("id, sender_id, recipient_id, sender_handle, content, created_at")
+    .single();
+
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, row: data as DirectMessageRow };
 }
 
 /**
