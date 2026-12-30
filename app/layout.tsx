@@ -18,9 +18,40 @@ const GTM_ID = "GTM-5C5J258Z";
 const GA_MEASUREMENT_ID = "G-V64NJETZH3";
 
 export const metadata: Metadata = {
-  title: "RND — RealNightDuo",
+  metadataBase: new URL("https://realnightduo.com"),
+  title: "RND — RealNightDuo | Oyun Arkadaşı Bul",
   description:
     "Ücretsiz ve para dönmeyen oyun arkadaşı bulma platformu. Sohbet odalarına katıl, anlaş ve oyunda ekle.",
+  keywords: [
+    "real night duo",
+    "realnightduo",
+    "rnd",
+    "oyun arkadaşı bul",
+    "lfg türkiye",
+    "duo bul",
+  ],
+  icons: {
+    icon: "/rnd-logo.png",
+    shortcut: "/rnd-logo.png",
+    apple: "/rnd-logo.png",
+  },
+  openGraph: {
+    title: "RND — RealNightDuo | Oyun Arkadaşı Bul",
+    description:
+      "Ücretsiz ve para dönmeyen oyun arkadaşı bulma platformu. Sohbet odalarına katıl, anlaş ve oyunda ekle.",
+    url: "https://realnightduo.com",
+    siteName: "RealNightDuo",
+    images: [
+      {
+        url: "/rnd-logo.png",
+        width: 512,
+        height: 512,
+        alt: "RealNightDuo Logo",
+      },
+    ],
+    locale: "tr_TR",
+    type: "website",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
