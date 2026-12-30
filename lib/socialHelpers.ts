@@ -168,11 +168,12 @@ export async function syncFollowToSupabase(params: {
   if (follow) {
     const { error } = await supabase
       .from("follows")
-      .upsert(
-        { follower_id: followerId, following_id: followingId },
-        { onConflict: "follower_id,following_id" }
-      );
-    return error ? { ok: false, error: error.message } : { ok: true };
+      .insert({ follower_id: followerId, following_id: followingId });
+
+    if (error && error.code !== "23505") {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
   }
 
   const { error } = await supabase

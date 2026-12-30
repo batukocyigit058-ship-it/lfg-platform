@@ -262,7 +262,8 @@ export default function HomePage() {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  const [ledEnabled, setLedEnabled] = useState(true);
+  // SSR/Hydration (#418) uyumu için ilk render'da kapalı başlar, useEffect içinde localStorage'dan yüklenir.
+  const [ledEnabled, setLedEnabled] = useState(false);
   const [ledColor, setLedColor] = useState("#7c5cff");
   const [ledIntensity, setLedIntensity] = useState(18);
 
